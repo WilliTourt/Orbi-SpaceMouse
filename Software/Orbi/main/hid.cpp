@@ -1,19 +1,38 @@
 #include "hid.h"
 
 #include "esp_hid_gap.h"
+#include "services/gap/ble_svc_gap.h"
 #include "host/ble_hs.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "nvs_flash.h"
 
+
 #include <cmath>
+
+#include "esp_log.h"
+
+static const char *TAG = "hid";
 
 extern "C" void ble_store_config_init(void);
 
+// esp_hid_gap.c calls this once the host has subscribed to the input report
+extern "C" void ble_hid_task_start_up(void) {
+    ESP_LOGI(TAG, "host subscribed, ready to send reports");
+    HID::onHostSubscribed();
+}
+
+void HID::onHostSubscribed() {
+    if (_inst) _inst->_send_ready = true;
+}
 
 
-// HID* HID::_inst = nullptr;
-// esp_hid_raw_report_map_t HID::REPORT_MAPS;
+
+HID *HID::_inst = nullptr;
+esp_hid_raw_report_map_t HID::REPORT_MAPS = {
+    HID::REPORT_MAP,
+    static_cast<uint16_t>(sizeof(HID::REPORT_MAP))
+};
 
 HID::HID(const UserConfig *cfg) : _cfg(cfg) {
     _inst = this;
@@ -41,7 +60,14 @@ bool HID::end(TransType type) {
 bool HID::_beginBle() {
     esp_err_t err = ESP_OK;
     err |= esp_hid_gap_init(HIDD_BLE_MODE); // init protoclo stack
-    err |= esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_GENERIC, DEVICE_NAME); // set advertising packet content
+    err |= esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_GENERIC, ADVERTISING_NAME); // set advertising packet content
+    // Just Works: the board has no passkey display and no keypad, so MITM is
+    // off. LE Secure Connections stays on, Windows needs it for HID.
+    ble_hs_cfg.sm_sc      = 1;
+    ble_hs_cfg.sm_mitm    = 0;
+    ble_hs_cfg.sm_io_cap  = BLE_SM_IO_CAP_NO_IO;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_svc_gap_device_name_set(DEVICE_NAME);
     if (err != ESP_OK) return false;
 
     esp_hid_device_config_t cfg = {};
@@ -115,7 +141,7 @@ void HID::setBattery(uint8_t percent) {
 }
 
 bool HID::send() {
-    if (!_dev || !_connected) {
+    if (!_dev || !_connected || !_send_ready) {
         _report.buttons = 0;
         return false;
     }
@@ -140,8 +166,9 @@ int16_t HID::_pose2Report(float in, float deadzone, float max) {
 
     float out = HID_LOGICAL_MAXIMUM * ((absin - deadzone) / (max - deadzone));
 
-    out = (in > 0) ? out : -out;
+    // clamp the magnitude
     if (out > HID_LOGICAL_MAXIMUM) out = HID_LOGICAL_MAXIMUM;
+    out = (in > 0) ? out : -out;
 
     return static_cast<int16_t>(out);
 }
@@ -153,9 +180,11 @@ void HID::_eventCallback(void*, esp_event_base_t, int32_t id, void*) {
             break;
         case ESP_HIDD_CONNECT_EVENT:
             _inst->_connected = true;
+            _inst->_send_ready = false; // wait for the host to subscribe
             break;
         case ESP_HIDD_DISCONNECT_EVENT:
             _inst->_connected = false;
+            _inst->_send_ready = false;
             esp_hid_ble_gap_adv_start();
             break;
         default:

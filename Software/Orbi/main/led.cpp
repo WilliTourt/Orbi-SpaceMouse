@@ -213,7 +213,12 @@ void Led::_applyJoystick(uint32_t now) {
         }
 
         case UsrEffect::Joystick::TiltFollowPlain: {
-            // TODO
+            // brightness follows how far the stick is pushed, colour stays
+            float k = 0.10f + 0.90f * mag;
+            if (k > 1.0f) k = 1.0f;
+            _fillAll((uint8_t)(e.color_plain[0] * k),
+                     (uint8_t)(e.color_plain[1] * k),
+                     (uint8_t)(e.color_plain[2] * k));
             return;
         }
 

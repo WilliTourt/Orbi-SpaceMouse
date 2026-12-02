@@ -129,14 +129,19 @@ class HID {
         void setBattery(uint8_t percent); // only available for ble
         bool send();
 
+        // called by the gap layer once the host has subscribed to the input
+        // report; sending before this only produces errors
+        static void onHostSubscribed();
+
     private:
         static HID* _inst;
 
-        static constexpr const char* DEVICE_NAME       = "Orbi";
+        static constexpr const char* ADVERTISING_NAME  = "Orbi SpaceMouse";
+        static constexpr const char* DEVICE_NAME       = "Orbi SpaceMouse";
         static constexpr const char* MANUFACTURER_NAME = "WilliTourt";
-        static constexpr uint16_t VENDOR_ID            = 0x256F; // 3Dconnexion
-        static constexpr uint16_t PRODUCT_ID           = 0xC635; // SpaceMouse Compact
-        static constexpr uint16_t VERSION              = 0x0100; // 1.0.0
+        static constexpr uint16_t    VENDOR_ID         = 0x256F;     // 3Dconnexion
+        static constexpr uint16_t    PRODUCT_ID        = 0xC635;     // SpaceMouse Compact
+        static constexpr uint16_t    VERSION           = 0x0100;     // 1.0.0
         static constexpr const char* SERIAL_NUMBER     = "Orbi0100"; // TODO: Generate a unique serial number
 
         static constexpr uint16_t HID_LOGICAL_MAXIMUM = 350;
@@ -156,6 +161,7 @@ class HID {
         TransType _trans_type = TransType::None;
         esp_hidd_dev_t *_dev = nullptr;
         bool _connected = false;
+        bool _send_ready = false; // host wrote CCCD, input report may be sent
 
         uint8_t _battery = 100;
 

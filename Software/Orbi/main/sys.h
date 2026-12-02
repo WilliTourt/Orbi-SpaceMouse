@@ -81,8 +81,15 @@ class Sys {
         void _enterState(State s);
         // void _handleEvent(Event e);
 
-        constexpr static float JOYSTICK_ACTIVE_DEADZONE_MM = 0.1f;
-        constexpr static float JOYSTICK_ACTIVE_DEADZONE_RAD = 0.003f;
+
+        // enter needs JOY_ACTIVE_TICKS samples in a row, leave needs JOY_IDLE_TICKS quiet samples
+        // Enter/leave thresholds are for hysteresis
+        static constexpr uint32_t JOY_ACTIVE_TICKS_MS = 6;              // 30ms
+        static constexpr uint32_t JOY_IDLE_TICKS_MS   = 60;             // 300ms
+        constexpr static float JOYSTICK_ACTIVE_THRESHOLD_MM = 0.105f;   // shaking peaks ~0.09
+        constexpr static float JOYSTICK_ACTIVE_THRESHOLD_RAD = 0.095f;  // shaking peaks ~0.08
+        constexpr static float JOYSTICK_IDLE_THRESHOLD_MM  = 0.05f;     // rest noise ~0.02
+        constexpr static float JOYSTICK_IDLE_THRESHOLD_RAD = 0.004f;    // rest noise ~0.001
 
         Config   _cfg;
         HID      _hid;

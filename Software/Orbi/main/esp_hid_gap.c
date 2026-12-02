@@ -854,7 +854,8 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_ENC_CHANGE:
         /* Encryption has been enabled or disabled for this connection. */
-        MODLOG_DFLT(INFO, "encryption change event; status=%d ",
+        /* printed through ESP_LOG so the status is visible without DEBUG builds */
+        ESP_LOGW(TAG, "encryption change event; status=%d",
                 event->enc_change.status);
         if (event->enc_change.status == 0) {
             rc = ble_gap_conn_find(event->enc_change.conn_handle, &desc);

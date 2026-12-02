@@ -2,8 +2,22 @@
 
 #include <cmath>
 
+#include "esp_log.h"
 #include "esp_timer.h"
 
+static const char *TAG = "sys";
+
+
+
+#if ORBI_DEBUGGING
+#define SYS_I(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#define SYS_W(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
+#define SYS_E(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)
+#else
+#define SYS_I(fmt, ...) do {} while (0)
+#define SYS_W(fmt, ...) do {} while (0)
+#define SYS_E(fmt, ...) do {} while (0)
+#endif
 
 static inline uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -16,40 +30,54 @@ bool Sys::start() {
 
     // 1. config first, everything else reads it
     if (!_cfg.begin()) {
-        // TODO
+        SYS_W("config: defaults in use, nothing loaded from nvs");
+    } else {
+        SYS_I("config: ok");
     }
 
     // 2. lights
-    if (!_led.begin(CFG_PIN_WS2812, CFG_WS2812_COUNT)) { }
+    if (!_led.begin(CFG_PIN_WS2812, CFG_WS2812_COUNT)) SYS_E("led: begin failed");
+    else                                                  SYS_I("led: ok (%u leds)", CFG_WS2812_COUNT);
     _led.setBrightness(_cfg.get().led_brightness);
     _led.setSysEffects(Led::SysEffect::Boot);
 
     // 3. power, so the rails and charging are known good
-    if (!_pwr.begin()) { } // TODO
+    if (!_pwr.begin()) SYS_E("pwr: begin failed");
+    else               SYS_I("pwr: ok, bat %umV %u%% usb=%d",
+                            _pwr.getMillivolts(), _pwr.getPercent(), (int)_pwr.isUsbIn());
 
     // 4. keys
-    if (!_key1.begin()) { } // TODO
-    if (!_key2.begin()) { } // TODO
+    if (!_key1.begin()) SYS_E("key1: begin failed");
+    if (!_key2.begin()) SYS_E("key2: begin failed");
+    SYS_I("keys: done");
 
     // 5. calibrate right away, the stick is at rest on boot. (TODO: or detecting still state?)
     _enterState(State::SelfTest); // TODO: difference light between selftest and boot? 
     if (!_joy.begin()) {
+        SYS_E("joy: sensor init failed");
         _enterState(State::Fault);
     } else {
+        SYS_I("joy: sensors ok");
         _enterState(State::Calibrating);
         if (_joy.calibrate()) {
+            SYS_I("joy: calibrated");
             if (!_cfg.get().calib_calibrated) {
                 _cfg.get().calib_calibrated = true;
                 _cfg.save();
             }
             _enterState(State::Running);
         } else {
+            SYS_E("joy: calibration failed");
             _enterState(State::Fault);
         }
     }
 
     // 6. host link   TODO: how about cheking wire connection to decide transtype
-    if (!_hid.begin(_cfg.get().hid_transport == 2 ? HID::TransType::Usb : HID::TransType::Ble)) { } // TODO
+    if (!_hid.begin(_cfg.get().hid_transport == 2 ? HID::TransType::Usb : HID::TransType::Ble)) {
+        SYS_E("hid: begin failed, transport=%u", (unsigned)_cfg.get().hid_transport);
+    } else {
+        SYS_I("hid: started, waiting for advertisement to begin");
+    }
 
     _sys_event_queue  = xQueueCreate(16, sizeof(Message));
     _hid_pose_queue   = xQueueCreate( 1, sizeof(Motion::Pose)); 
@@ -66,7 +94,12 @@ bool Sys::start() {
     // WARNING: AFTER tasks::start(), ALL OBJECTS SETTER MUST NOT BE CALLED IN SYSTEM TASK
     // EACH OBJECT (_key, _led, _hid, _joystick) IS ONLY MANAGED BY THAT SPECIAIZED TASK 
 
-    if (!tasks::start()) { } // TODO
+    if (!tasks::start()) {
+        SYS_E("tasks: creation failed");
+        _enterState(State::Fault);
+        return false;
+    }
+    SYS_I("boot done, %d state", (int)_state);
     return true;
 }
 
@@ -85,6 +118,8 @@ void Sys::attachTasks(TaskHandle_t joy, TaskHandle_t led, TaskHandle_t hid) {
 
 void Sys::_enterState(State s) {
     if (_state == s) return;
+
+    SYS_I("state %d -> %d", (int)_state, (int)s);
 
     _state = s;
 
@@ -149,10 +184,12 @@ void Sys::sysLoop() {
                 case Message::Source::Hid: {
                     switch (msg.event.hid) {
                         case tasks::HidEvent::Connected:
+                            SYS_I("host connected");
                             if (_state != State::Running) _enterState(State::Running);
                             break;
 
                         case tasks::HidEvent::Disconnected:
+                            SYS_I("host disconnected");
                             if (_state == State::Running) _enterState(State::Idle);
                             break;
 
@@ -170,11 +207,11 @@ void Sys::sysLoop() {
                 case Message::Source::Joystick: {
                     switch (msg.event.joy) {
                         case tasks::JoystickEvent::Active:
-                            // TODO
+                            SYS_I("joy active");
                             break;
 
                         case tasks::JoystickEvent::Idle:
-                            // TODO: could dim the strip or drop to lp mode
+                            SYS_I("joy idle");
                             break;
 
                         default: break;
@@ -183,6 +220,7 @@ void Sys::sysLoop() {
                 }
 
                 case Message::Source::Key: {
+                    SYS_I("key event %d", (int)msg.event.key);
                     // hid button bits: 0..2 = key1 click/double/long, 3..5 = key2
                     switch (msg.event.key) {
                         case tasks::KeyEvent::Key1_Click:
@@ -230,16 +268,21 @@ void Sys::sysLoop() {
             if (_pwr.update()) {
                 const uint8_t bat_percent = _pwr.getPercent();
                 if (bat_percent != _last_bat_percent) {
+                    SYS_I("bat %u%% (%umV) charging=%d usb=%d",
+                          bat_percent, _pwr.getMillivolts(),
+                          (int)_pwr.isCharging(), (int)_pwr.isUsbIn());
                     _last_bat_percent = bat_percent;
                     xQueueSend(_hid_bat_queue, &bat_percent, 0);
                 }
 
                 if (_pwr.getEvents().low_battery && _led_task) {
+                    SYS_W("battery low");
                     const Led::SysEffect low = Led::SysEffect::LowBattery;
                     xQueueOverwrite(_led_syseff_queue, &low);
                 }
                 if (_pwr.getEvents().usb_plugged || _pwr.getEvents().usb_unplugged) {
                     _last_usb = _pwr.isUsbIn();
+                    SYS_I("usb %s", _last_usb ? "plugged" : "removed");
                 }
                 _pwr.clearEvents();
             }
@@ -276,6 +319,11 @@ void Sys::joyLoop() {
     Message msg = {};
 
     bool active = false;
+    uint32_t quiet_ticks = JOY_IDLE_TICKS; // start as idle
+    uint32_t loud_ticks  = 0;
+    uint32_t peak_window = 0;
+    float    peak_mm     = 0.0f;
+    float    peak_rad    = 0.0f;
 
     typedef tasks::JoystickEvent tskJoyEvent;
 
@@ -296,17 +344,58 @@ void Sys::joyLoop() {
             // TODO
         }
 
-        const bool now_active = (fabsf(pose_now.x)  > JOYSTICK_ACTIVE_DEADZONE_MM  ||
-                                 fabsf(pose_now.y)  > JOYSTICK_ACTIVE_DEADZONE_MM  ||
-                                 fabsf(pose_now.z)  > JOYSTICK_ACTIVE_DEADZONE_MM  ||
-                                 fabsf(pose_now.rx) > JOYSTICK_ACTIVE_DEADZONE_RAD ||
-                                 fabsf(pose_now.ry) > JOYSTICK_ACTIVE_DEADZONE_RAD ||
-                                 fabsf(pose_now.rz) > JOYSTICK_ACTIVE_DEADZONE_RAD);
-        
+        const float abs_x  = fabsf(pose_now.x),  abs_y  = fabsf(pose_now.y),  abs_z  = fabsf(pose_now.z);
+        const float abs_rx = fabsf(pose_now.rx), abs_ry = fabsf(pose_now.ry), abs_rz = fabsf(pose_now.rz);
+
+        // two thresholds: it takes JOYSTICK_ACTIVE_* to become active and it
+        // keeps active until it drops below JOYSTICK_IDLE_*, that gap is the
+        // hysteresis that stops table vibration from toggling it
+        const bool above_active = (abs_x > JOYSTICK_ACTIVE_THRESHOLD_MM || abs_y > JOYSTICK_ACTIVE_THRESHOLD_MM ||
+                                   abs_z > JOYSTICK_ACTIVE_THRESHOLD_MM || abs_rx > JOYSTICK_ACTIVE_THRESHOLD_RAD ||
+                                   abs_ry > JOYSTICK_ACTIVE_THRESHOLD_RAD || abs_rz > JOYSTICK_ACTIVE_THRESHOLD_RAD);
+        const bool above_idle   = (abs_x > JOYSTICK_IDLE_THRESHOLD_MM || abs_y > JOYSTICK_IDLE_THRESHOLD_MM ||
+                                   abs_z > JOYSTICK_IDLE_THRESHOLD_MM || abs_rx > JOYSTICK_IDLE_THRESHOLD_RAD ||
+                                   abs_ry > JOYSTICK_IDLE_THRESHOLD_RAD || abs_rz > JOYSTICK_IDLE_THRESHOLD_RAD);
+
+        bool decided = active;
+        if (active) {
+            // leaving: the stick has to stay quiet for a while
+            if (above_idle) {
+                quiet_ticks = 0;
+            } else if (quiet_ticks < JOY_IDLE_TICKS) {
+                quiet_ticks++;
+            }
+            if (quiet_ticks >= JOY_IDLE_TICKS) decided = false;
+        } else {
+            // entering: needs a few samples in a row, one spike is not enough
+            if (above_active) {
+                if (loud_ticks < JOY_ACTIVE_TICKS) loud_ticks++;
+            } else {
+                loud_ticks = 0;
+            }
+            if (loud_ticks >= JOY_ACTIVE_TICKS) decided = true;
+        }
+
+        // tuning aid: peak seen in the last window, shake the table and read it
+        if (abs_x > peak_mm || abs_y > peak_mm || abs_z > peak_mm) {
+            peak_mm = fmaxf(peak_mm, fmaxf(abs_x, fmaxf(abs_y, abs_z)));
+        }
+        if (abs_rx > peak_rad || abs_ry > peak_rad || abs_rz > peak_rad) {
+            peak_rad = fmaxf(peak_rad, fmaxf(abs_rx, fmaxf(abs_ry, abs_rz)));
+        }
+        if ((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - peak_window > 2000) {
+            SYS_I("joy peak mm=%.3f rad=%.4f", peak_mm, peak_rad);
+            peak_window = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+            peak_mm = 0.0f;
+            peak_rad = 0.0f;
+        }
+
         msg.src = Message::Source::Joystick;
-        msg.event.joy = now_active ? tskJoyEvent::Active : tskJoyEvent::Idle;
-        if (now_active != active) {
-            active = now_active;
+        msg.event.joy = decided ? tskJoyEvent::Active : tskJoyEvent::Idle;
+        if (decided != active) {
+            active = decided;
+            if (active) quiet_ticks = 0;
+            else        loud_ticks = 0;
             post(msg);
         }
 
@@ -380,6 +469,7 @@ void Sys::hidLoop() {
         const bool connected = _hid.isConnected();
         if (connected != _hid_connected) {
             _hid_connected = connected;
+            SYS_I("hid link %s", connected ? "up" : "down");
             Message msg = {};
             msg.src = Message::Source::Hid;
             msg.event.hid = connected ? tasks::HidEvent::Connected
@@ -394,7 +484,15 @@ void Sys::hidLoop() {
             _hid.setPose(axis);
         }
 
-        _hid.send();
+        if (!_hid.send() && connected) {
+            // only complain when a host is attached yet the report did not go out
+            static uint32_t last_warn_ms = 0;
+            const uint32_t t = now_ms();
+            if ((t - last_warn_ms) > 2000) {
+                last_warn_ms = t;
+                SYS_W("hid send failed while connected");
+            }
+        }
 
         vTaskDelayUntil(&last, pdMS_TO_TICKS(tasks::HID_PERIOD_MS));
     }

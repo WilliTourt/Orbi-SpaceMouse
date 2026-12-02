@@ -5,6 +5,7 @@
 
 
 #define ORBI_VERSION "1.0.0"
+#define ORBI_DEBUGGING true
 
 
 
@@ -45,7 +46,9 @@ constexpr uint8_t CFG_IIC_B_SDA = 13;        // sensor bus B: U3 + PMU
 constexpr uint8_t CFG_IIC_B_SCL = 12;
 
 constexpr uint8_t CFG_PIN_KEY1  = 39;
-constexpr uint8_t CFG_PIN_KEY2  = 8;
+constexpr uint8_t CFG_PIN_KEY2  = 11;
+
+constexpr uint8_t CFG_PIN_AXP_IRQ = 8;
 
 /**********************************************************************/
 
@@ -54,8 +57,8 @@ constexpr uint8_t CFG_PIN_KEY2  = 8;
 // Everything below is what the PC-side app is allowed to change at runtime.
 struct UserConfig {
     // joystick
-    float    joystick_deadzone_mm    = 0.05f;   // per axis displacement deadzone
-    float    joystick_deadzone_rad   = 0.0008f; // per axis rotation deadzone
+    float    joystick_deadzone_mm    = 0.06f;   // per axis displacement deadzone
+    float    joystick_deadzone_rad   = 0.0075f; // per axis rotation deadzone
     float    joystick_speed_mm_s     = 60.0f;   // full travel of a 1 mm push (mm/s)
     float    joystick_speed_rad_s    = 2.0f;    // 1 rad tilt (rad/s)
     uint8_t  joystick_invert_mask    = 0;       // 1 means invert this axis, bit0..2 = xyz, bit3..5 = rx,ry,rz
