@@ -520,7 +520,7 @@ static esp_err_t start_bt_scan(uint32_t seconds)
 /*
  * BLE GAP
  * */
-extern void ble_hid_task_start_up(void);
+extern void HID_onConnectionEncrypted(void);
 static void ble_gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 {
     switch (event) {
@@ -574,7 +574,7 @@ static void ble_gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
         } else {
             ESP_LOGI(TAG, "BLE GAP AUTH SUCCESS");
         }
-        ble_hid_task_start_up();
+        HID_onConnectionEncrypted();
         break;
 
     case ESP_GAP_BLE_KEY_EVT: //shows the ble key info share with peer device to the user.
@@ -746,7 +746,8 @@ esp_err_t esp_hid_ble_gap_adv_start(void)
 #if CONFIG_BT_NIMBLE_ENABLED
 #define GATT_SVR_SVC_HID_UUID 0x1812
 
-extern void ble_hid_task_start_up(void);
+extern void HID_onConnectionEncrypted(void);
+extern void HID_onSubscribed(int which, int enabled); // which: 0 = input report, 1 = battery
 static struct ble_hs_adv_fields fields;
 
 esp_err_t esp_hid_ble_gap_adv_init(uint16_t appearance, const char *device_name)
@@ -843,6 +844,25 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
                 event->subscribe.cur_notify,
                 event->subscribe.prev_indicate,
                 event->subscribe.cur_indicate);
+        // cur_notify is 1 once the host wrote 0x0001 into the CCCD, only from
+        // then on a notification means anything to the peer
+        {
+            // nimble reports the characteristic value handle here, not the cccd
+            uint16_t input_def = 0, input_chr = 0, battery_def = 0, battery_chr = 0;
+            ble_uuid16_t hid_svc = BLE_UUID16_INIT(0x1812);
+            ble_uuid16_t rep_chr = BLE_UUID16_INIT(0x2A4D);
+            ble_uuid16_t bas_svc = BLE_UUID16_INIT(0x180F);
+            ble_uuid16_t bat_chr = BLE_UUID16_INIT(0x2A19);
+
+            ble_gatts_find_chr(&hid_svc.u, &rep_chr.u, &input_def, &input_chr);
+            ble_gatts_find_chr(&bas_svc.u, &bat_chr.u, &battery_def, &battery_chr);
+
+            if (event->subscribe.attr_handle == input_chr) {
+                HID_onSubscribed(0, event->subscribe.cur_notify != 0);
+            } else if (event->subscribe.attr_handle == battery_chr) {
+                HID_onSubscribed(1, event->subscribe.cur_notify != 0);
+            }
+        }
         return 0;
 
     case BLE_GAP_EVENT_MTU:
@@ -860,7 +880,9 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
         if (event->enc_change.status == 0) {
             rc = ble_gap_conn_find(event->enc_change.conn_handle, &desc);
             assert(rc == 0);
-            ble_hid_task_start_up();
+
+            HID_onConnectionEncrypted();
+            
         } else {
             ESP_LOGW(TAG, "encryption failed; waiting for disconnect/retry");
         }

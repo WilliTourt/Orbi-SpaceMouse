@@ -107,6 +107,12 @@
 
 class HID {
     public:
+        // which cccd the host just wrote
+        enum class Cccd : uint8_t {
+            Input,  // 0x2A4D report, this is the main data
+            Battery // 0x2A19 battery level
+    };
+
         enum class TransType : uint8_t {
             None,
             Auto,
@@ -122,6 +128,8 @@ class HID {
 
         bool isReady() const { return _dev != nullptr; }
         bool isConnected() const { return _connected; }
+        bool isEncrypted() const { return _conn_encrypted; }
+        bool isSubscribed() const { return _input_subscribed; }
         TransType getTransType() const { return _trans_type; }
 
         void setPose(const float pose[6]); // x, y, z, rx, ry, rz
@@ -129,9 +137,9 @@ class HID {
         void setBattery(uint8_t percent); // only available for ble
         bool send();
 
-        // called by the gap layer once the host has subscribed to the input
-        // report; sending before this only produces errors
-        static void onHostSubscribed();
+        // called by the gap layer
+        static void onConnEncrypted();   // host paired and the link is encrypted
+        static void onSubscribed(Cccd which, bool enabled); // cccd written, false = unsubscribed
 
     private:
         static HID* _inst;
@@ -159,9 +167,12 @@ class HID {
         const UserConfig *_cfg = nullptr;
 
         TransType _trans_type = TransType::None;
-        esp_hidd_dev_t *_dev = nullptr;
-        bool _connected = false;
-        bool _send_ready = false; // host wrote CCCD, input report may be sent
+        esp_hidd_dev_t *_dev  = nullptr;
+
+        bool _connected          = false; // something is connected, but nothing is usable
+        bool _conn_encrypted     = false; // has paired and encrypted with host
+        bool _input_subscribed   = false; // host wrote the report cccd, we may send now
+        bool _battery_subscribed = false; // host wrote the battery cccd
 
         uint8_t _battery = 100;
 

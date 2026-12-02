@@ -16,17 +16,32 @@ static const char *TAG = "hid";
 
 extern "C" void ble_store_config_init(void);
 
-// esp_hid_gap.c calls this once the host has subscribed to the input report
-extern "C" void ble_hid_task_start_up(void) {
-    ESP_LOGI(TAG, "host subscribed, ready to send reports");
-    HID::onHostSubscribed();
+
+
+extern "C" void HID_onConnectionEncrypted(void) {
+    ESP_LOGI(TAG, "connection encrypted");
+    HID::onConnEncrypted();
 }
 
-void HID::onHostSubscribed() {
-    if (_inst) _inst->_send_ready = true;
+// which = 0 -> input report, 1 -> battery level
+extern "C" void HID_onSubscribed(int which, int enabled) {
+    HID::onSubscribed(which == 0 ? HID::Cccd::Input : HID::Cccd::Battery, enabled != 0);
 }
 
+void HID::onConnEncrypted() {
+    if (_inst) _inst->_conn_encrypted = true;
+}
 
+void HID::onSubscribed(Cccd which, bool enabled) {
+    if (!_inst) return;
+
+    bool &sub_flag = (which == Cccd::Input) ? _inst->_input_subscribed : _inst->_battery_subscribed;
+    if (sub_flag == enabled) return;
+
+    sub_flag = enabled;
+    ESP_LOGI(TAG, "host %s %s", enabled ? "subscribed to" : "gone",
+             (which == Cccd::Input) ? "input report" : "battery");
+}
 
 HID *HID::_inst = nullptr;
 esp_hid_raw_report_map_t HID::REPORT_MAPS = {
@@ -59,6 +74,11 @@ bool HID::end(TransType type) {
 
 bool HID::_beginBle() {
     esp_err_t err = ESP_OK;
+
+    _connected = false;
+    _conn_encrypted = false;
+    _input_subscribed = false;
+    _battery_subscribed = false;
     err |= esp_hid_gap_init(HIDD_BLE_MODE); // init protoclo stack
     err |= esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_GENERIC, ADVERTISING_NAME); // set advertising packet content
     // Just Works: the board has no passkey display and no keypad, so MITM is
@@ -141,7 +161,7 @@ void HID::setBattery(uint8_t percent) {
 }
 
 bool HID::send() {
-    if (!_dev || !_connected || !_send_ready) {
+    if (!_dev || !_connected || !_input_subscribed) {
         _report.buttons = 0;
         return false;
     }
@@ -180,11 +200,15 @@ void HID::_eventCallback(void*, esp_event_base_t, int32_t id, void*) {
             break;
         case ESP_HIDD_CONNECT_EVENT:
             _inst->_connected = true;
-            _inst->_send_ready = false; // wait for the host to subscribe
+            _inst->_conn_encrypted = false;
+            _inst->_input_subscribed = false;
+            _inst->_battery_subscribed = false;
             break;
         case ESP_HIDD_DISCONNECT_EVENT:
             _inst->_connected = false;
-            _inst->_send_ready = false;
+            _inst->_conn_encrypted = false;
+            _inst->_input_subscribed = false;
+            _inst->_battery_subscribed = false;
             esp_hid_ble_gap_adv_start();
             break;
         default:

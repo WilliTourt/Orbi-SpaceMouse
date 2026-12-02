@@ -319,7 +319,7 @@ void Sys::joyLoop() {
     Message msg = {};
 
     bool active = false;
-    uint32_t quiet_ticks = JOY_IDLE_TICKS; // start as idle
+    uint32_t quiet_ticks = JOY_IDLE_TICKS_MS; // start as idle
     uint32_t loud_ticks  = 0;
     uint32_t peak_window = 0;
     float    peak_mm     = 0.0f;
@@ -362,18 +362,18 @@ void Sys::joyLoop() {
             // leaving: the stick has to stay quiet for a while
             if (above_idle) {
                 quiet_ticks = 0;
-            } else if (quiet_ticks < JOY_IDLE_TICKS) {
+            } else if (quiet_ticks < JOY_IDLE_TICKS_MS) {
                 quiet_ticks++;
             }
-            if (quiet_ticks >= JOY_IDLE_TICKS) decided = false;
+            if (quiet_ticks >= JOY_IDLE_TICKS_MS) decided = false;
         } else {
             // entering: needs a few samples in a row, one spike is not enough
             if (above_active) {
-                if (loud_ticks < JOY_ACTIVE_TICKS) loud_ticks++;
+                if (loud_ticks < JOY_ACTIVE_TICKS_MS) loud_ticks++;
             } else {
                 loud_ticks = 0;
             }
-            if (loud_ticks >= JOY_ACTIVE_TICKS) decided = true;
+            if (loud_ticks >= JOY_ACTIVE_TICKS_MS) decided = true;
         }
 
         // tuning aid: peak seen in the last window, shake the table and read it
@@ -484,8 +484,8 @@ void Sys::hidLoop() {
             _hid.setPose(axis);
         }
 
-        if (!_hid.send() && connected) {
-            // only complain when a host is attached yet the report did not go out
+        if (!_hid.send() && connected && _hid.isSubscribed()) {
+
             static uint32_t last_warn_ms = 0;
             const uint32_t t = now_ms();
             if ((t - last_warn_ms) > 2000) {
