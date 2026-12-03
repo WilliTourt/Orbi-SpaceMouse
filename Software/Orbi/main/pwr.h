@@ -3,6 +3,8 @@
 #include <cstdint>
 
 #include "axp202.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 class PWR {
     public:
@@ -31,7 +33,7 @@ class PWR {
 
         PWR(uint8_t sda, uint8_t scl) : _pmu(sda, scl) {}
 
-        bool begin();
+        bool begin(uint8_t isr_pin);
         bool isReady() const { return _ok; }
 
         // Sample, filter and track the edges. Call about once a second
@@ -63,6 +65,7 @@ class PWR {
     private:
         AXP202 _pmu;
         bool   _ok = false;
+        bool   _isr_activated = false;
 
         Status _status = {};
         Events _events = {};
@@ -78,4 +81,10 @@ class PWR {
         bool  _prev_bat_present = false;
 
         void _latchEdges();
+
+        static void _isrHandler(void *arg);
+        static void _irqTask(void *arg);
+
+        SemaphoreHandle_t _irq_sem = nullptr;
+        uint8_t           _isr_pin = 0xFF;
 };

@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
@@ -42,9 +44,12 @@ bool Sys::start() {
     _led.setSysEffects(Led::SysStatusEffect::Boot);
 
     // 3. power, so the rails and charging are known good
-    if (!_pwr.begin()) SYS_E("pwr: begin failed");
-    else               SYS_I("pwr: ok, bat %umV %u%% usb=%d",
-                            _pwr.getMillivolts(), _pwr.getPercent(), (int)_pwr.isUsbIn());
+    if (!_pwr.begin(CFG_PIN_AXP_IRQ)) {
+        SYS_E("pwr: begin failed");
+    } else {
+        SYS_I("pwr: ok, bat %umV %u%% usb=%d",
+              _pwr.getMillivolts(), _pwr.getPercent(), (int)_pwr.isUsbIn());
+    }
 
     // 4. keys
     if (!_key1.begin()) SYS_E("key1: begin failed");
@@ -84,6 +89,8 @@ bool Sys::start() {
     _led_pose_queue   = xQueueCreate( 1, sizeof(Motion::Pose)); 
     _hid_bat_queue    = xQueueCreate( 4, sizeof(uint8_t));
     _led_syseff_queue = xQueueCreate( 1, sizeof(Led::SysStatusEffect));
+
+
     if (_sys_event_queue == nullptr || _hid_pose_queue == nullptr ||
         _led_pose_queue == nullptr || _hid_bat_queue == nullptr ||
         _led_syseff_queue == nullptr) {

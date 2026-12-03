@@ -209,7 +209,7 @@ class AXP202 {
         // Power rails
         bool isRailEnabled(PwrRail rail);
         bool powerUp(PwrRail rail);
-        bool powerDown(PwrRail rail);   // refuses DCDC3, clearing it powers the board off
+        bool powerDown(PwrRail rail);
 
         // Write 0x32 bit7, real power off
         bool shutdown();

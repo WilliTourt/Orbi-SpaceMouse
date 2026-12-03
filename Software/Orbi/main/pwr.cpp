@@ -1,13 +1,22 @@
 #include "pwr.h"
+#include "driver/gpio.h"
 
-bool PWR::begin() {
+// TODO: LP mode, RTC wakeup, deep sleep, etc.
+
+// set isr_pin to 0xFF to disable the interrupt
+bool PWR::begin(uint8_t isr_pin) {
     if (!_pmu.begin()) {
         _ok = false;
         return false;
     }
 
+    _pmu.powerDown(AXP202::PwrRail::DCDC2);
+    _pmu.powerDown(AXP202::PwrRail::LDO2);
+    _pmu.powerDown(AXP202::PwrRail::LDO3);
+    _pmu.powerDown(AXP202::PwrRail::LDO4);
+
     _pmu.setChargeTarget(AXP202::ChargeTarget::V4_20);
-    _pmu.setChargeCurrent(1500);
+    _pmu.setChargeCurrent(1400);
     _pmu.setVbusCurrentLimit(AXP202::VbusCurrentLimit::Unlimited);
     _pmu.setVhold(AXP202::Vhold::V4_7);
     _pmu.setVoff(AXP202::Voff::V2_8);
@@ -16,11 +25,31 @@ bool PWR::begin() {
     _pmu.enableCoulomb(true);
     _pmu.clearCoulomb();
 
-    // TODO
-    // not used now. in future low power mode wakeup will be used
-    // _pmu.enableIrq(AXP202_IRQ1_VBUS_INSERT | AXP202_IRQ1_VBUS_REMOVE,
-    //                AXP202_IRQ2_CHG_START | AXP202_IRQ2_CHG_DONE,
-    //                AXP202_IRQ3_CHIP_OVER_TEMP);
+    if (isr_pin != 0xFF) {
+        gpio_config_t isr_io = {};
+        isr_io.pin_bit_mask = 1ULL << isr_pin;
+        isr_io.mode         = GPIO_MODE_INPUT;
+        isr_io.pull_up_en   = GPIO_PULLUP_DISABLE;
+        isr_io.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        isr_io.intr_type    = GPIO_INTR_NEGEDGE;
+        gpio_config(&isr_io);
+
+        if (_pmu.enableIrq(AXP202_IRQ1_VBUS_INSERT | AXP202_IRQ1_VBUS_REMOVE,
+                           AXP202_IRQ2_CHG_START | AXP202_IRQ2_CHG_DONE,
+                           AXP202_IRQ3_CHIP_OVER_TEMP)) _isr_activated = true;
+
+        if (_isr_activated) {
+            _isr_pin = isr_pin;
+            _irq_sem = xSemaphoreCreateBinary();
+            if (_irq_sem == nullptr) return false;
+
+            // a task does the i2c work
+            if (xTaskCreate(_irqTask, "pwr_irq", 1536, this, 3, nullptr) != pdPASS) return false;
+
+            gpio_install_isr_service(0);
+            gpio_isr_handler_add((gpio_num_t)isr_pin, _isrHandler, this);
+        }
+    }
 
     _status = Status();
     _events = Events();
@@ -42,15 +71,6 @@ bool PWR::update() {
     if (!_pmu.update()) return false;
 
     const AXP202::Measurement& meas = _pmu.getMeasurement();
-    // AXP202::Irq irq = {};
-    // if (_pmu.readIrq(irq)) {
-    //     if (irq.vbus_insert)    _events.usb_plugged = true;
-    //     if (irq.vbus_remove)    _events.usb_unplugged = true;
-    //     if (irq.chg_start)      _events.charge_started = true;
-    //     if (irq.chg_done)       _events.charge_done = true;
-    //     if (irq.chip_over_temp) _events.over_temp = true;
-    //     _pmu.clearIrq();
-    // }
 
     _status.usbin           = meas.vbus_present;
     _status.charging        = meas.charging;
@@ -90,6 +110,33 @@ bool PWR::update() {
 
     _latchEdges();
     return true;
+}
+
+void IRAM_ATTR PWR::_isrHandler(void *arg) {
+    PWR *self = static_cast<PWR *>(arg);
+    if (self == nullptr || self->_irq_sem == nullptr) return;
+
+    BaseType_t isrTaskWoken = pdFALSE;
+    xSemaphoreGiveFromISR(self->_irq_sem, &isrTaskWoken);
+    if (isrTaskWoken == pdTRUE) portYIELD_FROM_ISR();
+}
+
+void PWR::_irqTask(void *arg) {
+    PWR *self = static_cast<PWR *>(arg);
+    for (;;) {
+        if (xSemaphoreTake(self->_irq_sem, portMAX_DELAY) == pdTRUE) {
+            AXP202::Irq irq = {};
+            if (!self->_pmu.readIrq(irq)) return;
+
+            if (irq.vbus_insert)    self->_events.usb_plugged = true;
+            if (irq.vbus_remove)    self->_events.usb_unplugged = true;
+            if (irq.chg_start)      self->_events.charge_started = true;
+            if (irq.chg_done)       self->_events.charge_done = true;
+            if (irq.chip_over_temp) self->_events.over_temp = true;
+
+            self->_pmu.clearIrq();
+        }
+    }
 }
 
 void PWR::_latchEdges() {
