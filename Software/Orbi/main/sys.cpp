@@ -191,18 +191,24 @@ void Sys::sysLoop() {
                     switch (msg.event.hid) {
                         case tasks::HidEvent::Connected:
                             SYS_I("host connected");
-                            if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
-                            if (_state == State::Pairing) _hid.endPairing();
-                            if (_state != State::Running) _enterState(State::Running);
+                            // the refused peer shows up as connected too, so a
+                            // pairing window only listens to encryption success
+                            if (_state == State::Pairing) break;
+                            // a link alone is not a usable host, wait until it is
+                            // encrypted, otherwise the state machine lies
+                            if (_hid.isEncrypted()) {
+                                if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
+                                if (_state != State::Running) _enterState(State::Running);
+                            }
                             break;
 
                         case tasks::HidEvent::Disconnected:
                             SYS_I("host disconnected");
+                            if (_state == State::Pairing) break;
                             if (_state == State::Running) _enterState(State::Idle);
                             break;
 
-                        // the hid task owns the transport switch, sys only tracks
-                        // which one is live so the rest of the system knows
+                        // the hid task owns the transport switch
                         case tasks::HidEvent::TransChangedToUSB:
                             SYS_I("transport -> usb");
                             break;
@@ -278,24 +284,46 @@ void Sys::sysLoop() {
                             break;
 
                         case tasks::KeyEvent::Both_Long:
-                            SYS_I("both keys held, entering pairing");
+                            SYS_I("received KeyEvent::Both_Long, entering pairing");
                             _hid.beginPairing();
                             _pairing_deadline_ms = now_ms() + PAIRING_WINDOW_MS;
                             _enterState(State::Pairing);
                             break;
 
-                        default: break;
+                        default: SYS_W("received KeyEvent::None, maybe pairing combo"); break;
                     }
                     break;
                 }
             }
         }
 
-        if (_state == State::Pairing && (int32_t)(now_ms() - _pairing_deadline_ms) >= 0) {
-            SYS_I("pairing window closed, nobody showed up");
-            _hid.endPairing();
-            if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_FAIL, eSetBits);
-            _enterState(State::Idle);
+        // a host that connects with a key we no longer have never gets past
+        // encryption, it would sit there as a ghost connection
+        if (_hid.isConnected() && !_hid.isEncrypted()) {
+            const uint32_t now = now_ms();
+            if (_unencrypted_timestamp_ms == 0) {
+                _unencrypted_timestamp_ms = now;
+            } else if ((now - _unencrypted_timestamp_ms) > UNENCRYPTED_DROP_TIMEOUT_MS) {
+                SYS_W("link stayed unencrypted, dropping it");
+                _hid.disconnect();
+                _unencrypted_timestamp_ms = 0;
+            }
+        } else {
+            _unencrypted_timestamp_ms = 0;
+        }
+
+        if (_state == State::Pairing) {
+            if (_hid.isEncrypted()) {
+                SYS_I("pairing done, new host encrypted");
+                _hid.endPairing();
+                if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
+                _enterState(State::Running);
+            } else if ((int32_t)(now_ms() - _pairing_deadline_ms) >= 0) {
+                SYS_I("pairing window closed, nobody showed up");
+                _hid.endPairing();
+                if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_FAIL, eSetBits);
+                _enterState(State::Idle);
+            }
         }
 
         // other slow things (PWR, ...)
@@ -347,7 +375,7 @@ void Sys::keyLoop() {
 
     typedef tasks::KeyEvent tskKeyEvent;
 
-    // both keys held together for 4s enters pairing, one release re-arms it
+    // both keys held together for 4s enters pairing
     uint32_t both_down_timestamp = 0;
     bool     both_triggered = false;
 
@@ -377,6 +405,10 @@ void Sys::keyLoop() {
             else if (keys[i]->isLongPressed())   { msg.event.key = (i ? tskKeyEvent::Key2_Long   : tskKeyEvent::Key1_Long);   }
             else { msg.event.key = tskKeyEvent::None; }
 
+            // both keys down is the pairing combo, so set tskKeyEvent::None to ignore it
+            if (msg.event.key == tskKeyEvent::Key1_Long && _key2.isDown()) msg.event.key = tskKeyEvent::None;
+            if (msg.event.key == tskKeyEvent::Key2_Long && _key1.isDown()) msg.event.key = tskKeyEvent::None;
+
             if (msg.event.key != tskKeyEvent::None) post(msg);
         }
         vTaskDelayUntil(&last, pdMS_TO_TICKS(tasks::KEY_PERIOD_MS));
@@ -391,9 +423,6 @@ void Sys::joyLoop() {
     bool active = false;
     uint32_t quiet_ticks = JOY_IDLE_TICKS_MS; // start as idle
     uint32_t loud_ticks  = 0;
-    uint32_t peak_window = 0;
-    float    peak_mm     = 0.0f;
-    float    peak_rad    = 0.0f;
 
     typedef tasks::JoystickEvent tskJoyEvent;
 
@@ -416,9 +445,7 @@ void Sys::joyLoop() {
         const float abs_x  = fabsf(pose_now.x),  abs_y  = fabsf(pose_now.y),  abs_z  = fabsf(pose_now.z);
         const float abs_rx = fabsf(pose_now.rx), abs_ry = fabsf(pose_now.ry), abs_rz = fabsf(pose_now.rz);
 
-        // two thresholds: it takes JOYSTICK_ACTIVE_* to become active and it
-        // keeps active until it drops below JOYSTICK_IDLE_*, that gap is the
-        // hysteresis that stops table vibration from toggling it
+        // Enter/leave thresholds are for hysteresis
         const bool above_active = (abs_x > JOYSTICK_ACTIVE_THRESHOLD_MM || abs_y > JOYSTICK_ACTIVE_THRESHOLD_MM ||
                                    abs_z > JOYSTICK_ACTIVE_THRESHOLD_MM || abs_rx > JOYSTICK_ACTIVE_THRESHOLD_RAD ||
                                    abs_ry > JOYSTICK_ACTIVE_THRESHOLD_RAD || abs_rz > JOYSTICK_ACTIVE_THRESHOLD_RAD);
@@ -426,43 +453,29 @@ void Sys::joyLoop() {
                                    abs_z > JOYSTICK_IDLE_THRESHOLD_MM || abs_rx > JOYSTICK_IDLE_THRESHOLD_RAD ||
                                    abs_ry > JOYSTICK_IDLE_THRESHOLD_RAD || abs_rz > JOYSTICK_IDLE_THRESHOLD_RAD);
 
-        bool decided = active;
+        bool active_now = active;
         if (active) {
-            // leaving: the stick has to stay quiet for a while
+            // leaving has to stay quiet for a while
             if (above_idle) {
                 quiet_ticks = 0;
             } else if (quiet_ticks < JOY_IDLE_TICKS_MS) {
                 quiet_ticks++;
             }
-            if (quiet_ticks >= JOY_IDLE_TICKS_MS) decided = false;
+            if (quiet_ticks >= JOY_IDLE_TICKS_MS) active_now = false;
         } else {
-            // entering: needs a few samples in a row, one spike is not enough
+            // entering needs a few samples in a row
             if (above_active) {
                 if (loud_ticks < JOY_ACTIVE_TICKS_MS) loud_ticks++;
             } else {
                 loud_ticks = 0;
             }
-            if (loud_ticks >= JOY_ACTIVE_TICKS_MS) decided = true;
-        }
-
-        // tuning aid: peak seen in the last window, shake the table and read it
-        if (abs_x > peak_mm || abs_y > peak_mm || abs_z > peak_mm) {
-            peak_mm = fmaxf(peak_mm, fmaxf(abs_x, fmaxf(abs_y, abs_z)));
-        }
-        if (abs_rx > peak_rad || abs_ry > peak_rad || abs_rz > peak_rad) {
-            peak_rad = fmaxf(peak_rad, fmaxf(abs_rx, fmaxf(abs_ry, abs_rz)));
-        }
-        if ((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - peak_window > 2000) {
-            SYS_I("joy peak mm=%.3f rad=%.4f", peak_mm, peak_rad);
-            peak_window = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-            peak_mm = 0.0f;
-            peak_rad = 0.0f;
+            if (loud_ticks >= JOY_ACTIVE_TICKS_MS) active_now = true;
         }
 
         msg.src = Message::Source::Joystick;
-        msg.event.joy = decided ? tskJoyEvent::Active : tskJoyEvent::Idle;
-        if (decided != active) {
-            active = decided;
+        msg.event.joy = active_now ? tskJoyEvent::Active : tskJoyEvent::Idle;
+        if (active_now != active) {
+            active = active_now;
             if (active) quiet_ticks = 0;
             else        loud_ticks = 0;
             post(msg);
@@ -530,15 +543,16 @@ void Sys::hidLoop() {
             for (uint8_t bit = 0; bit < 6; bit++) {
                 if (notif_bits & (1u << bit)) _hid.setButton(bit, true);
             }
+
             if (notif_bits & HID_BIT_USE_USB) {
-                _hid.end(HID::TransType::Ble);
-                if (!_hid.begin(HID::TransType::Usb)) {
-                    SYS_W("usb transport unavailable, back to ble"); // TODO
-                    _hid.begin(HID::TransType::Ble);
+                if (_hid.begin(HID::TransType::Usb)) {
+                    _hid.end(HID::TransType::Ble);
+                } else {
+                    SYS_E("usb transport not available, staying on ble");
                 }
             }
-            if (notif_bits & HID_BIT_USE_BLE) {
-                _hid.end(HID::TransType::Usb);
+            if ((notif_bits & HID_BIT_USE_BLE) && _hid.getTransType() != HID::TransType::Ble) {
+                _hid.end(_hid.getTransType());
                 _hid.begin(HID::TransType::Ble);
             }
         }

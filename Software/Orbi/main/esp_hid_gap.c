@@ -853,18 +853,32 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
                 event->subscribe.cur_notify,
                 event->subscribe.prev_indicate,
                 event->subscribe.cur_indicate);
+                
+        // the connection is gone, the cccds are cleared for us. no gatt lookup
+        // here: the database is being torn down and find_chr would run over a
+        // half freed table
+        if (event->subscribe.reason == BLE_GAP_SUBSCRIBE_REASON_TERM) {
+            HID_onSubscribed(0, 0);
+            HID_onSubscribed(1, 0);
+            return 0;
+        }
+
         // cur_notify is 1 once the host wrote 0x0001 into the CCCD, only from
         // then on a notification means anything to the peer
         {
             // nimble reports the characteristic value handle here, not the cccd
-            uint16_t input_def = 0, input_chr = 0, battery_def = 0, battery_chr = 0;
-            ble_uuid16_t hid_svc = BLE_UUID16_INIT(0x1812);
-            ble_uuid16_t rep_chr = BLE_UUID16_INIT(0x2A4D);
-            ble_uuid16_t bas_svc = BLE_UUID16_INIT(0x180F);
-            ble_uuid16_t bat_chr = BLE_UUID16_INIT(0x2A19);
+            static uint16_t input_chr = 0, battery_chr = 0;
 
-            ble_gatts_find_chr(&hid_svc.u, &rep_chr.u, &input_def, &input_chr);
-            ble_gatts_find_chr(&bas_svc.u, &bat_chr.u, &battery_def, &battery_chr);
+            if (input_chr == 0) {
+                uint16_t def = 0;
+                ble_uuid16_t hid_svc = BLE_UUID16_INIT(0x1812);
+                ble_uuid16_t rep_chr = BLE_UUID16_INIT(0x2A4D);
+                ble_uuid16_t bas_svc = BLE_UUID16_INIT(0x180F);
+                ble_uuid16_t bat_chr = BLE_UUID16_INIT(0x2A19);
+
+                ble_gatts_find_chr(&hid_svc.u, &rep_chr.u, &def, &input_chr);
+                ble_gatts_find_chr(&bas_svc.u, &bat_chr.u, &def, &battery_chr);
+            }
 
             if (event->subscribe.attr_handle == input_chr) {
                 HID_onSubscribed(0, event->subscribe.cur_notify != 0);

@@ -7,6 +7,7 @@
 #include "nimble/nimble_port_freertos.h"
 #include "nvs_flash.h"
 #include "esp_mac.h"
+#include "esp_timer.h"
 #include "host/ble_store.h"
 #include "host/util/util.h"
 
@@ -62,12 +63,14 @@ HID::HID(const UserConfig *cfg) : _cfg(cfg) {
 }
 
 bool HID::begin(TransType type) {
-    _trans_type = type;
+    bool ok = false;
     switch (type) {
-        case TransType::Ble: return _beginBle();
-        case TransType::Usb: return _beginUsb();
+        case TransType::Ble: ok = _beginBle(); break;
+        case TransType::Usb: ok = _beginUsb(); break;
         default: return false;
     }
+    if (ok) _trans_type = type;
+    return ok;
 }
 
 bool HID::end(TransType type) {
@@ -81,6 +84,15 @@ bool HID::end(TransType type) {
 
 bool HID::_beginBle() {
     esp_err_t err = ESP_OK;
+
+    if (_adv_timer == nullptr) {
+        esp_timer_create_args_t args = {};
+        args.callback = [](void *) { esp_hid_ble_gap_adv_start(); };
+        args.arg = nullptr;
+        args.dispatch_method = ESP_TIMER_TASK;
+        args.name = "adv";
+        if (esp_timer_create(&args, &_adv_timer) != ESP_OK) return false;
+    }
 
     _connected = false;
     _conn_encrypted = false;
@@ -162,14 +174,22 @@ bool HID::onGapConnect(uint16_t conn_handle) {
 
     _inst->_conn_handle = conn_handle;
 
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(conn_handle, &desc) == 0) {
+        ESP_LOGI(TAG, "link from %02x:%02x:%02x:%02x:%02x:%02x (id %d)",
+                 desc.peer_id_addr.val[5], desc.peer_id_addr.val[4], desc.peer_id_addr.val[3],
+                 desc.peer_id_addr.val[2], desc.peer_id_addr.val[1], desc.peer_id_addr.val[0],
+                 desc.peer_id_addr.type);
+    }
+
     if (!_inst->_pairing_window) return true;
 
-    struct ble_gap_conn_desc desc;
     if (ble_gap_conn_find(conn_handle, &desc) != 0) return true;
 
     if (!_inst->_peerIsBonded(&desc.peer_id_addr)) return true;
 
     ESP_LOGW(TAG, "pairing window: refusing the already bonded peer");
+    _inst->_refused_peer = true;
     return false;
 }
 
@@ -188,8 +208,19 @@ void HID::onGapEncrypted(uint16_t conn_handle) {
     ESP_LOGI(TAG, "pairing done, other bonds dropped");
 }
 
+void HID::disconnect() {
+    if (_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+}
+
 void HID::beginPairing() {
     _pairing_window = true;
+
+    _connected          = false;
+    _conn_encrypted     = false;
+    _input_subscribed   = false;
+    _battery_subscribed = false;
 
     if (_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -298,7 +329,16 @@ void HID::_eventCallback(void*, esp_event_base_t, int32_t id, void*) {
             _inst->_conn_encrypted = false;
             _inst->_input_subscribed = false;
             _inst->_battery_subscribed = false;
-            esp_hid_ble_gap_adv_start();
+
+            // a host that keeps retrying would make windows flicker between
+            // connected and not connected, so stay silent for a moment
+            if (_inst->_refused_peer && _inst->_adv_timer != nullptr) {
+                _inst->_refused_peer = false;
+                esp_timer_stop(_inst->_adv_timer);
+                esp_timer_start_once(_inst->_adv_timer, 2000 * 1000);
+            } else {
+                esp_hid_ble_gap_adv_start();
+            }
             break;
         default:
             break;

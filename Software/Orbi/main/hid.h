@@ -127,8 +127,8 @@ class HID {
         bool begin(TransType type);
         bool end(TransType type);
 
-        // drop the current link and advertise, the old bond stays until a new
-        // host finishes encryption
+        // drop the current link and advertise, the old bond stays until a new host finishes encryption
+        void disconnect();   // drop the current link, used by the watchdog
         void beginPairing();
         void endPairing();
 
@@ -158,12 +158,12 @@ class HID {
         static constexpr const char* ADVERTISING_NAME  = "Orbi SpaceMouse";
         static constexpr const char* DEVICE_NAME       = "Orbi SpaceMouse";
         static constexpr const char* MANUFACTURER_NAME = "WilliTourt";
-        static constexpr uint16_t    VENDOR_ID         = 0x256F;     // 3Dconnexion
-        static constexpr uint16_t    PRODUCT_ID        = 0xC635;     // SpaceMouse Compact
+        static constexpr uint16_t    VENDOR_ID         = 0x0D00;
+        static constexpr uint16_t    PRODUCT_ID        = 0x0721;
         static constexpr uint16_t    VERSION           = 0x0100;     // 1.0.0
 
         // built from the bluetooth mac at runtime, unique per chip
-        static constexpr char        SERIAL_NUMBER_PREFIX[] = "ORBI";
+        static constexpr char     SERIAL_NUMBER_PREFIX[] = "ORBI";
 
         static constexpr uint16_t HID_LOGICAL_MAXIMUM = 350;
 
@@ -177,6 +177,9 @@ class HID {
 
         int16_t _pose2Report(float in, float deadzone, float max);
 
+        bool _peerIsBonded(const ble_addr_t *addr) const;
+        void _deleteOtherBonds(const ble_addr_t *keep) const;
+
         const UserConfig *_cfg = nullptr;
 
         TransType _trans_type = TransType::None;
@@ -187,10 +190,9 @@ class HID {
         bool _input_subscribed   = false; // host wrote the report cccd, we may send now
         bool _battery_subscribed = false; // host wrote the battery cccd
 
-        bool _peerIsBonded(const ble_addr_t *addr) const;
-        void _deleteOtherBonds(const ble_addr_t *keep) const;
-
         bool     _pairing_window = false;  // set by beginPairing()
+        bool     _refused_peer   = false;  // the last connection was kicked out
+        esp_timer_handle_t _adv_timer = nullptr; // quiet gap before advertising again
         uint16_t _conn_handle    = 0xFFFF; // BLE_HS_CONN_HANDLE_NONE
 
         uint8_t _battery = 100;

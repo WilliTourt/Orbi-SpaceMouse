@@ -84,17 +84,6 @@ class Sys {
 
         Led::SysStatusEffect _pickLedEffect(State s, uint8_t battery, bool usb, bool busy) const;
 
-
-
-        // enter needs JOY_ACTIVE_TICKS samples in a row, leave needs JOY_IDLE_TICKS quiet samples
-        // Enter/leave thresholds are for hysteresis
-        static constexpr uint32_t JOY_ACTIVE_TICKS_MS = 6;              // 30ms
-        static constexpr uint32_t JOY_IDLE_TICKS_MS   = 60;             // 300ms
-        constexpr static float JOYSTICK_ACTIVE_THRESHOLD_MM = 0.105f;   // shaking peaks ~0.09
-        constexpr static float JOYSTICK_ACTIVE_THRESHOLD_RAD = 0.095f;  // shaking peaks ~0.08
-        constexpr static float JOYSTICK_IDLE_THRESHOLD_MM  = 0.05f;     // rest noise ~0.02
-        constexpr static float JOYSTICK_IDLE_THRESHOLD_RAD = 0.004f;    // rest noise ~0.001
-
         Config   _cfg;
         HID      _hid;
         Led      _led;
@@ -102,6 +91,27 @@ class Sys {
         Key      _key2;
         Joystick _joy;
         PWR      _pwr;
+
+        TaskHandle_t _hid_task = nullptr;
+        TaskHandle_t _led_task = nullptr;
+        TaskHandle_t _joy_task = nullptr;
+
+        // slow bookkeeping done inside sysLoop
+        uint32_t _last_pwr_ms      = 0;
+        uint8_t  _last_bat_percent = 0xFF;
+        bool     _last_usb         = false;
+        bool     _hid_connected    = false;
+        uint32_t _last_activity_ms = 0; // last user activity timestamp
+        uint32_t _pairing_deadline_ms = 0;
+        uint32_t _unencrypted_timestamp_ms = 0; // link up but never encrypted
+        bool     _joy_active       = false;
+
+        State _state = State::Boot;
+
+        // led policy
+        Led::SysStatusEffect _last_led_effect  = Led::SysStatusEffect::Off;
+
+        /*** Queues and notifications ***************************************/
 
         // queues
         QueueHandle_t _sys_event_queue  = nullptr; // joy/key/hid -> sys
@@ -139,27 +149,25 @@ class Sys {
         // joy notification bits
         static constexpr uint32_t JOY_BIT_RECALIBRATE = 1u << 0;
 
-        // led policy: which effect wins, and when charging may show
+        /********************************************************************/
+
+        /*** Other constants ************************************************/
+
+        // enter needs JOY_ACTIVE_TICKS samples in a row, leave needs JOY_IDLE_TICKS quiet samples
+        // Enter/leave thresholds are for hysteresis
+        static constexpr uint32_t JOY_ACTIVE_TICKS_MS = 6;             // 30ms
+        static constexpr uint32_t JOY_IDLE_TICKS_MS   = 60;            // 300ms
+        constexpr static float JOYSTICK_ACTIVE_THRESHOLD_MM  = 0.105f; // shaking peaks ~0.09
+        constexpr static float JOYSTICK_ACTIVE_THRESHOLD_RAD = 0.095f; // shaking peaks ~0.08
+        constexpr static float JOYSTICK_IDLE_THRESHOLD_MM    = 0.05f;  // rest noise ~0.02
+        constexpr static float JOYSTICK_IDLE_THRESHOLD_RAD   = 0.004f; // rest noise ~0.001
+
         static constexpr uint8_t  LED_LOW_BATTERY_PERCENT = 20;
         static constexpr uint32_t LED_CHARGING_IDLE_MS    = 3000;
         static constexpr uint32_t KEY_BOTH_HOLD_MS        = 4000;
-        static constexpr uint32_t PAIRING_WINDOW_MS       = 60000;
 
-        TaskHandle_t _hid_task = nullptr;
-        TaskHandle_t _led_task = nullptr;
-        TaskHandle_t _joy_task = nullptr;
+        static constexpr uint32_t PAIRING_WINDOW_MS           = 60000;
+        static constexpr uint32_t UNENCRYPTED_DROP_TIMEOUT_MS = 5000;
 
-        // slow bookkeeping done inside sysLoop
-        uint32_t _last_pwr_ms      = 0;
-        uint8_t  _last_bat_percent = 0xFF;
-        bool     _last_usb         = false;
-        bool     _hid_connected    = false;
-        uint32_t _last_activity_ms = 0; // last user activity timestamp
-        uint32_t _pairing_deadline_ms = 0;
-        bool     _joy_active       = false;
-
-        State _state = State::Boot;
-
-        // led policy
-        Led::SysStatusEffect _last_led_effect  = Led::SysStatusEffect::Off;
+        /********************************************************************/
 };
