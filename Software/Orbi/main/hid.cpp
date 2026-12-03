@@ -7,6 +7,8 @@
 #include "nimble/nimble_port_freertos.h"
 #include "nvs_flash.h"
 #include "esp_mac.h"
+#include "host/ble_store.h"
+#include "host/util/util.h"
 
 
 #include <cmath>
@@ -29,20 +31,19 @@ extern "C" void HID_onSubscribed(int which, int enabled) {
     HID::onSubscribed(which == 0 ? HID::Cccd::Input : HID::Cccd::Battery, enabled != 0);
 }
 
-void HID::onConnEncrypted() {
-    if (_inst) _inst->_conn_encrypted = true;
+extern "C" int HID_onGapConnect(uint16_t conn_handle) {
+    return HID::onGapConnect(conn_handle) ? 1 : 0;
 }
 
-void HID::onSubscribed(Cccd which, bool enabled) {
-    if (!_inst) return;
-
-    bool &sub_flag = (which == Cccd::Input) ? _inst->_input_subscribed : _inst->_battery_subscribed;
-    if (sub_flag == enabled) return;
-
-    sub_flag = enabled;
-    ESP_LOGI(TAG, "host %s %s", enabled ? "subscribed to" : "gone",
-             (which == Cccd::Input) ? "input report" : "battery");
+extern "C" void HID_onGapDisconnect(void) {
+    HID::onGapDisconnect();
 }
+
+extern "C" void HID_onGapEncrypted(uint16_t conn_handle) {
+    HID::onGapEncrypted(conn_handle);
+}
+
+
 
 HID *HID::_inst = nullptr;
 esp_hid_raw_report_map_t HID::REPORT_MAPS = {
@@ -85,10 +86,11 @@ bool HID::_beginBle() {
     _conn_encrypted = false;
     _input_subscribed = false;
     _battery_subscribed = false;
+    
     err |= esp_hid_gap_init(HIDD_BLE_MODE); // init protoclo stack
     err |= esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_GENERIC, ADVERTISING_NAME); // set advertising packet content
     // Just Works: the board has no passkey display and no keypad, so MITM is
-    // off. LE Secure Connections stays on, Windows needs it for HID.
+    // off. LE Secure Connections stays on, the fuxking Windows needs it for HID.
     ble_hs_cfg.sm_sc      = 1;
     ble_hs_cfg.sm_mitm    = 0;
     ble_hs_cfg.sm_io_cap  = BLE_SM_IO_CAP_NO_IO;
@@ -117,6 +119,88 @@ bool HID::_beginBle() {
     nimble_port_freertos_init(_hostTask); // nimble_port_run()
     return true;
 }
+
+bool HID::_peerIsBonded(const ble_addr_t *addr) const {
+    ble_addr_t peers[8];
+    int count = 0;
+    if (ble_store_util_bonded_peers(peers, &count, 8) != 0) return false;
+    for (int i = 0; i < count; i++) {
+        if (memcmp(&peers[i], addr, sizeof(ble_addr_t)) == 0) return true;
+    }
+    return false;
+}
+
+void HID::_deleteOtherBonds(const ble_addr_t *bond_to_keep) const {
+    ble_addr_t peers[8];
+    int count = 0;
+    if (ble_store_util_bonded_peers(peers, &count, 8) != 0) return;
+    for (int i = 0; i < count; i++) {
+        if (memcmp(&peers[i], bond_to_keep, sizeof(ble_addr_t)) == 0) continue;
+        ble_store_util_delete_peer(&peers[i]);
+    }
+}
+
+
+
+void HID::onConnEncrypted() {
+    if (_inst) _inst->_conn_encrypted = true;
+}
+
+void HID::onSubscribed(Cccd which, bool enabled) {
+    if (!_inst) return;
+
+    bool &sub_flag = (which == Cccd::Input) ? _inst->_input_subscribed : _inst->_battery_subscribed;
+    if (sub_flag == enabled) return;
+
+    sub_flag = enabled;
+    ESP_LOGI(TAG, "host %s %s", enabled ? "subscribed to" : "gone",
+             (which == Cccd::Input) ? "input report" : "battery");
+}
+
+bool HID::onGapConnect(uint16_t conn_handle) {
+    if (_inst == nullptr) return true;
+
+    _inst->_conn_handle = conn_handle;
+
+    if (!_inst->_pairing_window) return true;
+
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(conn_handle, &desc) != 0) return true;
+
+    if (!_inst->_peerIsBonded(&desc.peer_id_addr)) return true;
+
+    ESP_LOGW(TAG, "pairing window: refusing the already bonded peer");
+    return false;
+}
+
+void HID::onGapDisconnect() {
+    if (_inst) _inst->_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+}
+
+void HID::onGapEncrypted(uint16_t conn_handle) {
+    if (_inst == nullptr || !_inst->_pairing_window) return;
+
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(conn_handle, &desc) != 0) return;
+
+    _inst->_deleteOtherBonds(&desc.peer_id_addr);
+    _inst->_pairing_window = false;
+    ESP_LOGI(TAG, "pairing done, other bonds dropped");
+}
+
+void HID::beginPairing() {
+    _pairing_window = true;
+
+    if (_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+}
+
+void HID::endPairing() {
+    _pairing_window = false;
+}
+
+
 
 bool HID::_beginUsb() { return false; }
 

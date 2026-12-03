@@ -3,6 +3,7 @@
 #include "config.h"
 
 #include "esp_hidd.h"
+#include "nimble/ble.h"   // ble_addr_t
 
 /*** GATT Note *******************************************************************************************************************
  * 
@@ -126,6 +127,11 @@ class HID {
         bool begin(TransType type);
         bool end(TransType type);
 
+        // drop the current link and advertise, the old bond stays until a new
+        // host finishes encryption
+        void beginPairing();
+        void endPairing();
+
 
         bool isReady() const { return _dev != nullptr; }
         bool isConnected() const { return _connected; }
@@ -141,6 +147,10 @@ class HID {
         // called by the gap layer
         static void onConnEncrypted();   // host paired and the link is encrypted
         static void onSubscribed(Cccd which, bool enabled); // cccd written, false = unsubscribed
+        
+        static bool onGapConnect(uint16_t conn_handle);     // false = refuse the link
+        static void onGapDisconnect();
+        static void onGapEncrypted(uint16_t conn_handle);
 
     private:
         static HID* _inst;
@@ -152,8 +162,8 @@ class HID {
         static constexpr uint16_t    PRODUCT_ID        = 0xC635;     // SpaceMouse Compact
         static constexpr uint16_t    VERSION           = 0x0100;     // 1.0.0
 
-        // built from the bluetooth mac at runtime, one per chip
-        static constexpr const char* SERIAL_NUMBER_PREFIX = "ORBI";
+        // built from the bluetooth mac at runtime, unique per chip
+        static constexpr char        SERIAL_NUMBER_PREFIX[] = "ORBI";
 
         static constexpr uint16_t HID_LOGICAL_MAXIMUM = 350;
 
@@ -177,8 +187,14 @@ class HID {
         bool _input_subscribed   = false; // host wrote the report cccd, we may send now
         bool _battery_subscribed = false; // host wrote the battery cccd
 
+        bool _peerIsBonded(const ble_addr_t *addr) const;
+        void _deleteOtherBonds(const ble_addr_t *keep) const;
+
+        bool     _pairing_window = false;  // set by beginPairing()
+        uint16_t _conn_handle    = 0xFFFF; // BLE_HS_CONN_HANDLE_NONE
+
         uint8_t _battery = 100;
-        char    _serial_number[16] = {};  // ORBI + 12 hex digits
+        char    _serial_number[17] = {};  // ORBI + 12 hex digits + \0
 
         // the six axes after deadzone and full scale normalization, already in HID units,
         // and the button bits

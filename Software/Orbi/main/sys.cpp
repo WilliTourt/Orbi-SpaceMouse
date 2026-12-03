@@ -192,6 +192,7 @@ void Sys::sysLoop() {
                         case tasks::HidEvent::Connected:
                             SYS_I("host connected");
                             if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
+                            if (_state == State::Pairing) _hid.endPairing();
                             if (_state != State::Running) _enterState(State::Running);
                             break;
 
@@ -276,11 +277,25 @@ void Sys::sysLoop() {
                             if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY2_LONG, eSetBits);
                             break;
 
+                        case tasks::KeyEvent::Both_Long:
+                            SYS_I("both keys held, entering pairing");
+                            _hid.beginPairing();
+                            _pairing_deadline_ms = now_ms() + PAIRING_WINDOW_MS;
+                            _enterState(State::Pairing);
+                            break;
+
                         default: break;
                     }
                     break;
                 }
             }
+        }
+
+        if (_state == State::Pairing && (int32_t)(now_ms() - _pairing_deadline_ms) >= 0) {
+            SYS_I("pairing window closed, nobody showed up");
+            _hid.endPairing();
+            if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_FAIL, eSetBits);
+            _enterState(State::Idle);
         }
 
         // other slow things (PWR, ...)
@@ -332,7 +347,27 @@ void Sys::keyLoop() {
 
     typedef tasks::KeyEvent tskKeyEvent;
 
+    // both keys held together for 4s enters pairing, one release re-arms it
+    uint32_t both_down_timestamp = 0;
+    bool     both_triggered = false;
+
     for (;;) {
+
+        const uint32_t now = now_ms();
+        if (_key1.isDown() && _key2.isDown()) {
+            if (both_down_timestamp == 0) both_down_timestamp = now;
+            if (!both_triggered && (now - both_down_timestamp) >= KEY_BOTH_HOLD_MS) {
+                both_triggered = true;
+                Message combo = {};
+                combo.src = Message::Source::Key;
+                combo.event.key = tskKeyEvent::Both_Long;
+                post(combo);
+            }
+        } else {
+            both_down_timestamp = 0;
+            both_triggered = false;
+        }
+
         for (int i = 0; i < 2; i++) {
             keys[i]->update();
 

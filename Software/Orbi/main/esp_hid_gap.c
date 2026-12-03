@@ -748,6 +748,9 @@ esp_err_t esp_hid_ble_gap_adv_start(void)
 
 extern void HID_onConnectionEncrypted(void);
 extern void HID_onSubscribed(int which, int enabled); // which: 0 = input report, 1 = battery
+extern int  HID_onGapConnect(uint16_t conn_handle);    // 0 = refuse the link
+extern void HID_onGapDisconnect(void);
+extern void HID_onGapEncrypted(uint16_t conn_handle);
 static struct ble_hs_adv_fields fields;
 
 esp_err_t esp_hid_ble_gap_adv_init(uint16_t appearance, const char *device_name)
@@ -805,6 +808,8 @@ esp_err_t esp_hid_ble_gap_adv_init(uint16_t appearance, const char *device_name)
 
 }
 
+
+
 static int
 nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
 {
@@ -817,11 +822,15 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "connection %s; status=%d",
                 event->connect.status == 0 ? "established" : "failed",
                 event->connect.status);
+        if (event->connect.status == 0 &&
+            !HID_onGapConnect(event->connect.conn_handle)) {
+            ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        }
         return 0;
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnect; reason=%d", event->disconnect.reason);
-
+        HID_onGapDisconnect();
         return 0;
     case BLE_GAP_EVENT_CONN_UPDATE:
         /* The central has updated the connection parameters. */
@@ -881,6 +890,7 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
             rc = ble_gap_conn_find(event->enc_change.conn_handle, &desc);
             assert(rc == 0);
 
+            HID_onGapEncrypted(event->enc_change.conn_handle);
             HID_onConnectionEncrypted();
             
         } else {

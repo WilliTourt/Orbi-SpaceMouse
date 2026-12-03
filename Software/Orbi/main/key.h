@@ -12,6 +12,9 @@ class Key {
         bool begin();
         void update();
 
+        // true while the key is held down
+        bool isDown() const { return (_ok && (_stable_lvl == 0)); }
+
         bool isSingleClicked() const { return _single_click; }
         bool isDoubleClicked() const { return _double_click; }
         bool isLongPressed()   const { return _long_press; }

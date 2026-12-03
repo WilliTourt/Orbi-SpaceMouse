@@ -142,6 +142,8 @@ class Sys {
         // led policy: which effect wins, and when charging may show
         static constexpr uint8_t  LED_LOW_BATTERY_PERCENT = 20;
         static constexpr uint32_t LED_CHARGING_IDLE_MS    = 3000;
+        static constexpr uint32_t KEY_BOTH_HOLD_MS        = 4000;
+        static constexpr uint32_t PAIRING_WINDOW_MS       = 60000;
 
         TaskHandle_t _hid_task = nullptr;
         TaskHandle_t _led_task = nullptr;
@@ -153,6 +155,7 @@ class Sys {
         bool     _last_usb         = false;
         bool     _hid_connected    = false;
         uint32_t _last_activity_ms = 0; // last user activity timestamp
+        uint32_t _pairing_deadline_ms = 0;
         bool     _joy_active       = false;
 
         State _state = State::Boot;

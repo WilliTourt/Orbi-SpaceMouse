@@ -30,7 +30,8 @@ constexpr uint32_t HID_PERIOD_MS = 5;
 enum class KeyEvent : uint8_t {
     None,
     Key1_Click, Key1_Double, Key1_Long,
-    Key2_Click, Key2_Double, Key2_Long
+    Key2_Click, Key2_Double, Key2_Long,
+    Both_Long   // both keys held together, enters pairing
 };
 
 enum class JoystickEvent : uint8_t {
