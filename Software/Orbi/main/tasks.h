@@ -35,7 +35,8 @@ enum class KeyEvent : uint8_t {
 
 enum class JoystickEvent : uint8_t {
     None,
-    Active, Idle
+    Active, Idle,
+    CalibOk, CalibFailed
 };
 
 enum class HidEvent : uint8_t {

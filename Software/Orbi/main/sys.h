@@ -23,6 +23,7 @@ class Sys {
             Boot,
             SelfTest,
             Calibrating,
+            Pairing,    // advertising, waiting for a host
             Running,
             Idle,       // no host, waiting
             Fault
@@ -81,6 +82,9 @@ class Sys {
         void _enterState(State s);
         // void _handleEvent(Event e);
 
+        Led::SysStatusEffect _pickLedEffect(State s, uint8_t battery, bool usb, bool busy) const;
+
+
 
         // enter needs JOY_ACTIVE_TICKS samples in a row, leave needs JOY_IDLE_TICKS quiet samples
         // Enter/leave thresholds are for hysteresis
@@ -102,9 +106,9 @@ class Sys {
         // queues
         QueueHandle_t _sys_event_queue  = nullptr; // joy/key/hid -> sys
         QueueHandle_t _hid_pose_queue   = nullptr; // joystick -> hid
-        QueueHandle_t _led_pose_queue   = nullptr; // joystick -> led for light effects
+        QueueHandle_t _led_pose_queue   = nullptr; // joystick -> led for tilt light effects
         QueueHandle_t _hid_bat_queue    = nullptr; // sys -> hid, battery val
-        QueueHandle_t _led_syseff_queue = nullptr; // sys -> led, Led::SysEffect
+        QueueHandle_t _led_syseff_queue = nullptr; // sys -> led, Led::SysStatusEffect (system status)
 
         // notifications
         // sys -> hid   key events (bits 5 - 0) and connection settings (bits higher)
@@ -118,7 +122,8 @@ class Sys {
         static constexpr uint32_t HID_BIT_KEY2_SHORT  = 1u << 3;
         static constexpr uint32_t HID_BIT_KEY2_DOUBLE = 1u << 4;
         static constexpr uint32_t HID_BIT_KEY2_LONG   = 1u << 5;
-        // TODO static constexpr uint32_t HID_CONN_XXX
+        static constexpr uint32_t HID_BIT_USE_USB     = 1u << 6;
+        static constexpr uint32_t HID_BIT_USE_BLE     = 1u << 7;
 
         // led notification bits
         static constexpr uint32_t LED_BIT_KEY1_SHORT  = HID_BIT_KEY1_SHORT;
@@ -127,10 +132,16 @@ class Sys {
         static constexpr uint32_t LED_BIT_KEY2_SHORT  = HID_BIT_KEY2_SHORT;
         static constexpr uint32_t LED_BIT_KEY2_DOUBLE = HID_BIT_KEY2_DOUBLE;
         static constexpr uint32_t LED_BIT_KEY2_LONG   = HID_BIT_KEY2_LONG;
-        // TODO static constexpr uint32_t LED_CONN_XXX
+        static constexpr uint32_t LED_BIT_PAIR_DONE   = 1u << 6;
+        static constexpr uint32_t LED_BIT_PAIRING     = 1u << 7;
+        static constexpr uint32_t LED_BIT_PAIR_FAIL   = 1u << 8;
 
         // joy notification bits
         static constexpr uint32_t JOY_BIT_RECALIBRATE = 1u << 0;
+
+        // led policy: which effect wins, and when charging may show
+        static constexpr uint8_t  LED_LOW_BATTERY_PERCENT = 20;
+        static constexpr uint32_t LED_CHARGING_IDLE_MS    = 3000;
 
         TaskHandle_t _hid_task = nullptr;
         TaskHandle_t _led_task = nullptr;
@@ -141,6 +152,11 @@ class Sys {
         uint8_t  _last_bat_percent = 0xFF;
         bool     _last_usb         = false;
         bool     _hid_connected    = false;
+        uint32_t _last_activity_ms = 0; // last user activity timestamp
+        bool     _joy_active       = false;
 
         State _state = State::Boot;
+
+        // led policy
+        Led::SysStatusEffect _last_led_effect  = Led::SysStatusEffect::Off;
 };

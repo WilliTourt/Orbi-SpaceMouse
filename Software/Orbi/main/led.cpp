@@ -38,13 +38,13 @@ void Led::setBrightness(uint8_t percent) {
     if (_strip) _strip->setBrightness(_brightness);
 }
 
-void Led::setSysEffects(SysEffect effect) {
+void Led::setSysEffects(SysStatusEffect effect) {
     Effects &e = _effects;
     if (e.sys == effect) return;
     e.sys = effect;
     e.sys_started = nowMs();
 
-    if (effect == SysEffect::ReadyUsrEffect) {
+    if (effect == SysStatusEffect::ReadyUsrEffect) {
         e.usr_started = e.sys_started;   // animation starts at its first frame
         e.key_len_ms = 0;
     }
@@ -65,6 +65,12 @@ void Led::setPlainColor(uint8_t r, uint8_t g, uint8_t b) {
 void Led::reactTilt(float x, float y) {
     _effects.tilt_x = (x > 1.0f) ? 1.0f : ((x < -1.0f) ? -1.0f : x);
     _effects.tilt_y = (y > 1.0f) ? 1.0f : ((y < -1.0f) ? -1.0f : y);
+}
+
+void Led::reactEvent(SysEventEffect effect, uint32_t len_ms) {
+    _effects.event            = effect;
+    _effects.event_started_ms = nowMs();
+    _effects.event_len_ms     = len_ms;
 }
 
 void Led::reactKey(KeyEvent event) {
@@ -91,7 +97,11 @@ void Led::update() {
     Effects &e = _effects;
     const uint32_t now = nowMs();
 
-    if (e.sys != SysEffect::ReadyUsrEffect) {
+    // a one shot reaction wins over everything else
+    if (e.event_len_ms != 0 && (now - e.event_started_ms) >= e.event_len_ms) e.event_len_ms = 0;
+    if (e.event_len_ms != 0) {
+        _applySysEvent(e.event, now - e.event_started_ms);
+    } else if (e.sys != SysStatusEffect::ReadyUsrEffect) {
         _applySys(now);
     } else {
         if (e.key_len_ms != 0 && (now - e.key_started_ms) >= e.key_len_ms) e.key_len_ms = 0;
@@ -135,45 +145,65 @@ void Led::_hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t &r, uint8_t &g, uint8_t 
 
 
 void Led::_applySys(uint32_t now) {
-    const Effects &e = _effects;
-    const uint32_t t = now - e.sys_started;
-    uint8_t r = 0, g = 0, b = 0;
+    _applySysStatus(_effects.sys, now - _effects.sys_started);
+}
 
-    switch (e.sys) {
-        case SysEffect::Off:
+void Led::_applySysEvent(SysEventEffect effect, uint32_t t) {
+    switch (effect) {
+        case SysEventEffect::PairDone: {
+            // TODO
+            return;
+        }
+
+        case SysEventEffect::PairFail: {
+            // TODO
+            return;
+        }
+    }
+}
+
+void Led::_applySysStatus(SysStatusEffect effect, uint32_t t) {
+    switch (effect) {
+        case SysStatusEffect::Off:
             _fillAll(0, 0, 0);
             return;
 
-        case SysEffect::Boot: {
+        case SysStatusEffect::Boot: {
             // TODO
             return;
         }
 
-        case SysEffect::Idle: {
+        case SysStatusEffect::Idle: {
             // TODO
             return;
         }
 
-        case SysEffect::ReadyUsrEffect:
-            // TODO
-            return;
-
-        case SysEffect::Calibrating: {
+        case SysStatusEffect::ReadyUsrEffect: {
             // TODO
             return;
         }
 
-        case SysEffect::LowBattery: {
+        case SysStatusEffect::Calibrating: {
             // TODO
             return;
         }
 
-        case SysEffect::Charging: {
+        case SysStatusEffect::LowBattery: {
             // TODO
             return;
         }
 
-        case SysEffect::Error: {
+        case SysStatusEffect::Charging: {
+            // TODO
+            return;
+        }
+
+        case SysStatusEffect::Pairing: {
+            // TODO
+            return;
+        }
+
+        case SysStatusEffect::Error: {
             // TODO
             return;
         }
@@ -203,9 +233,10 @@ void Led::_applyJoystick(uint32_t now) {
             return;
         }
 
-        case UsrEffect::Joystick::RainbowPlain:
+        case UsrEffect::Joystick::RainbowPlain: {
             // TODO
             return;
+        }
 
         case UsrEffect::Joystick::RainbowSpin: {
             // TODO

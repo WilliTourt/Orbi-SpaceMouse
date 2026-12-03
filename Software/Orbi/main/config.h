@@ -5,7 +5,7 @@
 
 
 #define ORBI_VERSION "1.0.0"
-#define ORBI_DEBUGGING true
+#define ORBI_DEBUGGING 1   // 0 = normal firmware, 1 = test (see ORBI_TEST in main.cpp)
 
 
 

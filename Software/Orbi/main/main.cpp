@@ -16,21 +16,25 @@
 #include "sys.h"
 #include "tasks.h"
 
+// ORBI_DEBUGGING lives in config.h, it picks between the two app_main paths
+#if ORBI_DEBUGGING
 static const char *TAG = "main";
 
-// 1 = keys    (Key1 = IO39, Key2 = IO8)
-// 2 = leds    (WS2812 x10 on IO45 + status led on IO10)
+// one isolated test at a time
+// 1 = keys    (Key1 = IO39, Key2 = IO11)
+// 2 = leds    (WS2812 x10 on IO45)
 // 3 = power   (AXP202 on bus B, read only)
-// 4 = full    (Sys state machine, everything together)
-#define ORBI_STAGE 4
+// 4 = full    (Sys state machine, same as production but keeps the log)
+#define ORBI_TEST 4
+#endif
 
 static inline uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-/* ============================ stage 1: keys ============================ */
+/* ============================ test 1: keys ============================= */
 
-#if ORBI_STAGE == 1
+#if ORBI_DEBUGGING && ORBI_TEST == 1
 
-static void stage_keys() {
+static void test_keys() {
     Key k1((gpio_num_t)CFG_PIN_KEY1);
     Key k2((gpio_num_t)CFG_PIN_KEY2);
 
@@ -67,9 +71,9 @@ static void stage_keys() {
 
 #endif
 
-/* ============================ stage 2: leds ============================ */
+/* ============================ test 2: leds ============================= */
 
-#if ORBI_STAGE == 2
+#if ORBI_DEBUGGING && ORBI_TEST == 2
 
 static const char *sys_effect_name(Led::SysEffect e) {
     switch (e) {
@@ -85,7 +89,7 @@ static const char *sys_effect_name(Led::SysEffect e) {
     return "?";
 }
 
-static void stage_leds() {
+static void test_leds() {
     Led led;
     ESP_LOGI(TAG, "ws2812 begin=%d", (int)led.begin(CFG_PIN_WS2812, CFG_WS2812_COUNT));
     led.setBrightness(30);
@@ -95,10 +99,10 @@ static void stage_leds() {
     k1.begin();
 
     const Led::SysEffect order[] = {
-        Led::SysEffect::Boot,        Led::SysEffect::Idle,
+        Led::SysEffect::Boot,           Led::SysEffect::Idle,
         Led::SysEffect::ReadyUsrEffect, Led::SysEffect::Calibrating,
-        Led::SysEffect::LowBattery,  Led::SysEffect::Charging,
-        Led::SysEffect::Error,       Led::SysEffect::Off,
+        Led::SysEffect::LowBattery,     Led::SysEffect::Charging,
+        Led::SysEffect::Error,          Led::SysEffect::Off,
     };
     const uint32_t hold_ms = 3000;
     int idx = 0;
@@ -127,11 +131,11 @@ static void stage_leds() {
 
 #endif
 
-/* ============================ stage 3: power ============================ */
+/* ============================ test 3: power ============================ */
 
-#if ORBI_STAGE == 3
+#if ORBI_DEBUGGING && ORBI_TEST == 3
 
-static void stage_power() {
+static void test_power() {
     PWR pwr(CFG_IIC_B_SDA, CFG_IIC_B_SCL);
     ESP_LOGI(TAG, "pwr begin=%d", (int)pwr.begin());
 
@@ -162,96 +166,43 @@ static void stage_power() {
 
 #endif
 
-/* ============================ stage 4: whole =========================== */
+/* ============================ test 4: whole ============================ */
 
-#if ORBI_STAGE == 4
+#if ORBI_DEBUGGING && ORBI_TEST == 4
 
-static void stage_full() {
+static void test_full() {
     Sys::instance().start();
     vTaskSuspend(nullptr);
 }
 
 #endif
 
-/* ============================ stage 5: pin probe ======================= */
 
-#if ORBI_STAGE == 5
-
-static void config_input(int pin, gpio_pullup_t up, gpio_pulldown_t dn) {
-    gpio_config_t io = {};
-    io.mode = GPIO_MODE_INPUT;
-    io.pin_bit_mask = 1ULL << pin;
-    io.intr_type = GPIO_INTR_DISABLE;
-    io.pull_up_en = up;
-    io.pull_down_en = dn;
-    gpio_config(&io);
-}
-
-// Pins that are not safe to poke: 26..32 are flash, 19/20 are usb.
-static bool pin_is_safe(int pin) {
-    if (pin < 0 || pin > 48) return false;
-    if (pin >= 26 && pin <= 32) return false;
-    if (pin == 19 || pin == 20) return false;
-    return true;
-}
-
-static void stage_probe() {
-    const int p = CFG_PIN_KEY2;
-
-    config_input(p, GPIO_PULLUP_ENABLE, GPIO_PULLDOWN_DISABLE);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    ESP_LOGI(TAG, "io%d pullup   -> %d", p, gpio_get_level((gpio_num_t)p));
-
-    config_input(p, GPIO_PULLUP_DISABLE, GPIO_PULLDOWN_ENABLE);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    ESP_LOGI(TAG, "io%d pulldown -> %d", p, gpio_get_level((gpio_num_t)p));
-
-    config_input(p, GPIO_PULLUP_DISABLE, GPIO_PULLDOWN_DISABLE);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    ESP_LOGI(TAG, "io%d floating -> %d", p, gpio_get_level((gpio_num_t)p));
-
-    ESP_LOGI(TAG, "now scan: hold KEY2 down, the pin that drops to 0 is the real one");
-
-    for (;;) {
-        char line[160];
-        int len = 0;
-        for (int pin = 0; pin <= 48; pin++) {
-            if (!pin_is_safe(pin)) continue;
-            config_input(pin, GPIO_PULLUP_ENABLE, GPIO_PULLDOWN_DISABLE);
-            vTaskDelay(pdMS_TO_TICKS(1));
-            if (gpio_get_level((gpio_num_t)pin) == 0) {
-                len += snprintf(line + len, sizeof(line) - len, "%d ", pin);
-                if (len >= (int)sizeof(line) - 8) break;
-            }
-        }
-        if (len == 0) snprintf(line, sizeof(line), "(none)");
-        ESP_LOGI(TAG, "low with pullup: %s", line);
-        vTaskDelay(pdMS_TO_TICKS(700));
-    }
-}
-
-#endif
 
 extern "C" void app_main(void) {
-    // NimBLE logs every notification, that floods the console at 200 lines/s
+
     esp_log_level_set("NimBLE", ESP_LOG_WARN);
     esp_log_level_set("NIMBLE_HIDD", ESP_LOG_WARN);
     esp_log_level_set("ESP_HID_GAP", ESP_LOG_WARN);
     esp_log_level_set("BLE_INIT", ESP_LOG_WARN);
 
-    ESP_LOGW(TAG, "orbi %s stage %d", ORBI_VERSION, ORBI_STAGE);
+#if ORBI_DEBUGGING
+    ESP_LOGW(TAG, "orbi %s debug build, test %d", ORBI_VERSION, ORBI_TEST);
 
-#if   ORBI_STAGE == 1
-    stage_keys();
-#elif ORBI_STAGE == 2
-    stage_leds();
-#elif ORBI_STAGE == 3
-    stage_power();
-#elif ORBI_STAGE == 4
-    stage_full();
-#elif ORBI_STAGE == 5
-    stage_probe();
+#if   ORBI_TEST == 1
+    test_keys();
+#elif ORBI_TEST == 2
+    test_leds();
+#elif ORBI_TEST == 3
+    test_power();
+#elif ORBI_TEST == 4
+    test_full();
 #else
-#error "unknown ORBI_STAGE"
+#error "unknown ORBI_TEST"
+#endif
+
+#else
+    Sys::instance().start();
+    vTaskSuspend(nullptr);
 #endif
 }

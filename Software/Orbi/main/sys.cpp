@@ -39,7 +39,7 @@ bool Sys::start() {
     if (!_led.begin(CFG_PIN_WS2812, CFG_WS2812_COUNT)) SYS_E("led: begin failed");
     else                                                  SYS_I("led: ok (%u leds)", CFG_WS2812_COUNT);
     _led.setBrightness(_cfg.get().led_brightness);
-    _led.setSysEffects(Led::SysEffect::Boot);
+    _led.setSysEffects(Led::SysStatusEffect::Boot);
 
     // 3. power, so the rails and charging are known good
     if (!_pwr.begin()) SYS_E("pwr: begin failed");
@@ -83,7 +83,7 @@ bool Sys::start() {
     _hid_pose_queue   = xQueueCreate( 1, sizeof(Motion::Pose)); 
     _led_pose_queue   = xQueueCreate( 1, sizeof(Motion::Pose)); 
     _hid_bat_queue    = xQueueCreate( 4, sizeof(uint8_t));
-    _led_syseff_queue = xQueueCreate( 1, sizeof(Led::SysEffect));
+    _led_syseff_queue = xQueueCreate( 1, sizeof(Led::SysStatusEffect));
     if (_sys_event_queue == nullptr || _hid_pose_queue == nullptr ||
         _led_pose_queue == nullptr || _hid_bat_queue == nullptr ||
         _led_syseff_queue == nullptr) {
@@ -118,29 +118,28 @@ void Sys::attachTasks(TaskHandle_t joy, TaskHandle_t led, TaskHandle_t hid) {
 
 void Sys::_enterState(State s) {
     if (_state == s) return;
-
     SYS_I("state %d -> %d", (int)_state, (int)s);
-
     _state = s;
+}
 
-    Led::SysEffect effect = Led::SysEffect::Boot;
+// Overrides first, then the background effect of the state, then the charging
+Led::SysStatusEffect Sys::_pickLedEffect(State s, uint8_t battery, bool usb, bool busy) const {
+    if (s == State::Fault) return Led::SysStatusEffect::Error;
+    if (battery < LED_LOW_BATTERY_PERCENT) return Led::SysStatusEffect::LowBattery;
+
     switch (s) {
-        case State::Boot:        effect = Led::SysEffect::Boot;           break;
-        case State::SelfTest:    effect = Led::SysEffect::Boot;           break;
-        case State::Calibrating: effect = Led::SysEffect::Calibrating;    break;
-        case State::Running:     effect = Led::SysEffect::ReadyUsrEffect; break;
-        case State::Idle:        effect = Led::SysEffect::Idle;           break;
-        case State::Fault:       effect = Led::SysEffect::Error;          break;
-    }
-
-    // Before the led task exists the object belongs to nobody, safe to touch.
-    // Afterwards it is owned by ledLoop, so hand the request over instead.
-    if (_led_task == nullptr) {
-        _led.setSysEffects(effect);
-    } else {
-        xQueueOverwrite(_led_syseff_queue, &effect);
+        case State::Running:
+            return (usb && !busy) ? Led::SysStatusEffect::Charging : Led::SysStatusEffect::ReadyUsrEffect;
+        case State::Calibrating: return Led::SysStatusEffect::Calibrating;
+        case State::Pairing:     return Led::SysStatusEffect::Pairing;
+        case State::Idle:        return Led::SysStatusEffect::Idle;
+        case State::Boot:
+        case State::SelfTest:
+        default:                 return Led::SysStatusEffect::Boot;
     }
 }
+
+
 
 // void Sys::_handleEvent(Event e) {
 //     switch (e) { 
@@ -185,6 +184,7 @@ void Sys::sysLoop() {
                     switch (msg.event.hid) {
                         case tasks::HidEvent::Connected:
                             SYS_I("host connected");
+                            if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
                             if (_state != State::Running) _enterState(State::Running);
                             break;
 
@@ -193,10 +193,14 @@ void Sys::sysLoop() {
                             if (_state == State::Running) _enterState(State::Idle);
                             break;
 
+                        // the hid task owns the transport switch, sys only tracks
+                        // which one is live so the rest of the system knows
                         case tasks::HidEvent::TransChangedToUSB:
+                            SYS_I("transport -> usb");
+                            break;
+
                         case tasks::HidEvent::TransChangedToBLE:
-                            // transport switch is handled by the hid task itself
-                            // TODO?
+                            SYS_I("transport -> ble");
                             break;
                         
                         default: break;
@@ -207,11 +211,23 @@ void Sys::sysLoop() {
                 case Message::Source::Joystick: {
                     switch (msg.event.joy) {
                         case tasks::JoystickEvent::Active:
-                            SYS_I("joy active");
+                            _joy_active = true;
+                            _last_activity_ms = now_ms();
                             break;
 
                         case tasks::JoystickEvent::Idle:
-                            SYS_I("joy idle");
+                            _joy_active = false;
+                            _last_activity_ms = now_ms();
+                            break;
+
+                        case tasks::JoystickEvent::CalibOk:
+                            SYS_I("joy calibrated");
+                            if (_state != State::Running) _enterState(State::Running);
+                            break;
+
+                        case tasks::JoystickEvent::CalibFailed:
+                            SYS_W("joy calibration failed");
+                            _enterState(State::Fault);
                             break;
 
                         default: break;
@@ -220,7 +236,7 @@ void Sys::sysLoop() {
                 }
 
                 case Message::Source::Key: {
-                    SYS_I("key event %d", (int)msg.event.key);
+                    _last_activity_ms = now_ms();
                     // hid button bits: 0..2 = key1 click/double/long, 3..5 = key2
                     switch (msg.event.key) {
                         case tasks::KeyEvent::Key1_Click:
@@ -277,15 +293,27 @@ void Sys::sysLoop() {
 
                 if (_pwr.getEvents().low_battery && _led_task) {
                     SYS_W("battery low");
-                    const Led::SysEffect low = Led::SysEffect::LowBattery;
+                    const Led::SysStatusEffect low = Led::SysStatusEffect::LowBattery;
                     xQueueOverwrite(_led_syseff_queue, &low);
                 }
                 if (_pwr.getEvents().usb_plugged || _pwr.getEvents().usb_unplugged) {
                     _last_usb = _pwr.isUsbIn();
                     SYS_I("usb %s", _last_usb ? "plugged" : "removed");
+                    // usb in -> wired connection, otherwise wireless
+                    if (_hid_task) {
+                        xTaskNotify(_hid_task, _last_usb ? HID_BIT_USE_USB : HID_BIT_USE_BLE, eSetBits);
+                    }
                 }
                 _pwr.clearEvents();
             }
+        }
+
+        const Led::SysStatusEffect effect =
+            _pickLedEffect(_state, _pwr.getPercent(), _pwr.isUsbIn(),
+                          _joy_active || (now_ms() - _last_activity_ms) < LED_CHARGING_IDLE_MS);
+        if (effect != _last_led_effect) {
+            _last_led_effect = effect;
+            xQueueOverwrite(_led_syseff_queue, &effect);
         }
     }
 }
@@ -330,19 +358,18 @@ void Sys::joyLoop() {
     for (;;) {
         // sys asked for a recalibration
         if (ulTaskNotifyTake(pdTRUE, 0) > 0) {
-            _joy.calibrate();   // TODO: report the result back to sys
+            Message calib = {};
+            calib.src = Message::Source::Joystick;
+            calib.event.joy = _joy.calibrate() ? tskJoyEvent::CalibOk
+                                               : tskJoyEvent::CalibFailed;
+            post(calib);
         }
 
         _joy.update();
         pose_now = _joy.getPose();
 
-        if (xQueueOverwrite(_hid_pose_queue, &pose_now) == pdPASS) {
-            // TODO
-        } 
-
-        if (xQueueOverwrite(_led_pose_queue, &pose_now) == pdPASS) {
-            // TODO
-        }
+        xQueueOverwrite(_hid_pose_queue, &pose_now);
+        xQueueOverwrite(_led_pose_queue, &pose_now);
 
         const float abs_x  = fabsf(pose_now.x),  abs_y  = fabsf(pose_now.y),  abs_z  = fabsf(pose_now.z);
         const float abs_rx = fabsf(pose_now.rx), abs_ry = fabsf(pose_now.ry), abs_rz = fabsf(pose_now.rz);
@@ -412,7 +439,7 @@ void Sys::ledLoop() {
 
     for (;;) {
         // effect changes queue
-        Led::SysEffect sys_eff = _led.getSysEffects();
+        Led::SysStatusEffect sys_eff = _led.getSysEffects();
         if (xQueueReceive(_led_syseff_queue, &sys_eff, 0) == pdTRUE) {
             _led.setSysEffects(sys_eff);
         }
@@ -426,6 +453,9 @@ void Sys::ledLoop() {
             if (notif_bits & LED_BIT_KEY2_DOUBLE) _led.reactKey(Led::KeyEvent::DoubleL);
             if (notif_bits & LED_BIT_KEY2_LONG)   _led.reactKey(Led::KeyEvent::LongL);
             // TODO: bits OR operation in reactKey?
+            if (notif_bits & LED_BIT_PAIR_DONE) _led.reactEvent(Led::SysEventEffect::PairDone, 600);
+            if (notif_bits & LED_BIT_PAIR_FAIL) _led.reactEvent(Led::SysEventEffect::PairFail, 600);
+
         }
 
         Led::UsrEffect usr_eff = _led.getUsrEffects();
@@ -453,10 +483,21 @@ void Sys::hidLoop() {
 
     for (;;) {
         // sys sets bits and we clear them here
-        uint32_t btn_bits = 0;
-        if (xTaskNotifyWait(0, 0xFFFFFFFF, &btn_bits, 0) == pdTRUE) {
+        uint32_t notif_bits = 0;
+        if (xTaskNotifyWait(0, 0xFFFFFFFF, &notif_bits, 0) == pdTRUE) {
             for (uint8_t bit = 0; bit < 6; bit++) {
-                if (btn_bits & (1u << bit)) _hid.setButton(bit, true);
+                if (notif_bits & (1u << bit)) _hid.setButton(bit, true);
+            }
+            if (notif_bits & HID_BIT_USE_USB) {
+                _hid.end(HID::TransType::Ble);
+                if (!_hid.begin(HID::TransType::Usb)) {
+                    SYS_W("usb transport unavailable, back to ble"); // TODO
+                    _hid.begin(HID::TransType::Ble);
+                }
+            }
+            if (notif_bits & HID_BIT_USE_BLE) {
+                _hid.end(HID::TransType::Usb);
+                _hid.begin(HID::TransType::Ble);
             }
         }
 

@@ -16,15 +16,28 @@ class Led {
 
         struct Effects {
 
-            enum class SysEffect : uint8_t {
+            // SysEffect priority (lvl 0 highest): 
+            // lvl0: error
+            // lvl1: low battery
+            // lvl2: boot = idle = pairing = calibrating = usreffect, they are exclusive
+            // special: when usb plugged, if user is not using the device (joystick idle and key event not active
+            // for a while), SysEffect = Charging. otherwise, SysEffect = ReadyUsrEffect.
+            enum class SysStatusEffect : uint8_t {
                 Off,
                 Boot,           // rainbow sweep, once
                 Idle,           // very dim breathing, tells "alive, not connected"
+                Pairing,        // advertising, waiting for a host
                 ReadyUsrEffect, // connected, using user effect
                 Calibrating,    // blue blink
                 LowBattery,     // amber pulse
                 Charging,       // green breathing
                 Error           // red fast blink
+            };
+
+            // short event effect (priority above the background)
+            enum class SysEventEffect : uint8_t {
+                PairDone,       // a host just connected
+                PairFail        // pairing attempt ended without a host
             };
 
             struct UsrEffect {
@@ -61,7 +74,7 @@ class Led {
                 Key::LongPress  long_press  = Key::LongPress::None;
             };
 
-            SysEffect sys = SysEffect::Off;
+            SysStatusEffect sys = SysStatusEffect::Off;
             UsrEffect usr = UsrEffect{};
 
             uint32_t sys_started = 0;
@@ -72,6 +85,11 @@ class Led {
             uint32_t key_len_ms = 0;
             KeyEvent key_event = KeyEvent::None;
 
+            // one shot system reaction, sits above the background effect
+            uint32_t        event_started_ms = 0;
+            uint32_t        event_len_ms = 0;
+            SysEventEffect  event = SysEventEffect::PairDone;
+
             // caculated and scaled from joystick rx and ry
             float tilt_x = 0.0f;
             float tilt_y = 0.0f;
@@ -80,25 +98,28 @@ class Led {
         };
 
         // short names
-        using SysEffect = Effects::SysEffect;
-        using UsrEffect = Effects::UsrEffect;
+        using SysStatusEffect = Effects::SysStatusEffect;
+        using SysEventEffect  = Effects::SysEventEffect;
+        using UsrEffect       = Effects::UsrEffect;
 
         bool begin(uint8_t pin, uint16_t count);
         bool isReady() { return _strip != nullptr; }
 
         void setBrightness(uint8_t percent);
-        void setSysEffects(SysEffect effect);
+        void setSysEffects(SysStatusEffect effect);
         void setUsrEffects(const UsrEffect &usr);
         // color_plain color used by the single color effects, comes from user config
         void setPlainColor(uint8_t r, uint8_t g, uint8_t b);
 
         const UsrEffect& getUsrEffects() const { return _effects.usr; }
-        SysEffect getSysEffects() { return _effects.sys; }
+        SysStatusEffect getSysEffects() { return _effects.sys; }
         
         // tilt x,y are [-1.0, 1.0]
         void reactTilt(float x, float y);
         // key reactions, only shown while ReadyUsrEffect owns the strip
         void reactKey(KeyEvent event);
+        // one shot system reaction
+        void reactEvent(SysEventEffect effect, uint32_t len_ms);
 
         // call at a steady 20..30 ms; drives all animation
         void update();
@@ -118,6 +139,8 @@ class Led {
         void _hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t &r, uint8_t &g, uint8_t &b);
         
         void _applySys(uint32_t now);
+        void _applySysStatus(SysStatusEffect effect, uint32_t elapsed);
+        void _applySysEvent(SysEventEffect effect, uint32_t elapsed);
         void _applyJoystick(uint32_t now);
         void _applyKey(uint32_t now);
 

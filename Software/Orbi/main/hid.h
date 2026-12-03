@@ -126,6 +126,7 @@ class HID {
         bool begin(TransType type);
         bool end(TransType type);
 
+
         bool isReady() const { return _dev != nullptr; }
         bool isConnected() const { return _connected; }
         bool isEncrypted() const { return _conn_encrypted; }
@@ -150,7 +151,9 @@ class HID {
         static constexpr uint16_t    VENDOR_ID         = 0x256F;     // 3Dconnexion
         static constexpr uint16_t    PRODUCT_ID        = 0xC635;     // SpaceMouse Compact
         static constexpr uint16_t    VERSION           = 0x0100;     // 1.0.0
-        static constexpr const char* SERIAL_NUMBER     = "Orbi0100"; // TODO: Generate a unique serial number
+
+        // built from the bluetooth mac at runtime, one per chip
+        static constexpr const char* SERIAL_NUMBER_PREFIX = "ORBI";
 
         static constexpr uint16_t HID_LOGICAL_MAXIMUM = 350;
 
@@ -175,6 +178,7 @@ class HID {
         bool _battery_subscribed = false; // host wrote the battery cccd
 
         uint8_t _battery = 100;
+        char    _serial_number[16] = {};  // ORBI + 12 hex digits
 
         // the six axes after deadzone and full scale normalization, already in HID units,
         // and the button bits

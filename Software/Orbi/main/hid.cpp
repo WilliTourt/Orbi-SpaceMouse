@@ -6,6 +6,7 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "nvs_flash.h"
+#include "esp_mac.h"
 
 
 #include <cmath>
@@ -52,6 +53,11 @@ esp_hid_raw_report_map_t HID::REPORT_MAPS = {
 HID::HID(const UserConfig *cfg) : _cfg(cfg) {
     _inst = this;
     REPORT_MAPS = { REPORT_MAP, sizeof(REPORT_MAP) };
+
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_BT);
+    snprintf(_serial_number, sizeof(_serial_number), "%s%02X%02X%02X%02X%02X%02X",
+             SERIAL_NUMBER_PREFIX, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
 bool HID::begin(TransType type) {
@@ -96,7 +102,7 @@ bool HID::_beginBle() {
     cfg.product_id = PRODUCT_ID;
     cfg.report_maps = &REPORT_MAPS;
     cfg.report_maps_len = 1;
-    cfg.serial_number = SERIAL_NUMBER;
+    cfg.serial_number = _serial_number;
     cfg.vendor_id = VENDOR_ID;
     cfg.version = VERSION;
     
@@ -112,7 +118,7 @@ bool HID::_beginBle() {
     return true;
 }
 
-bool HID::_beginUsb() {return false;}
+bool HID::_beginUsb() { return false; }
 
 bool HID::_endBle() {
     if (!_dev) return false;
@@ -122,14 +128,12 @@ bool HID::_endBle() {
     esp_hidd_dev_deinit(_dev);
     _dev = nullptr;
 
-    // nimble_port_run() only returns after this, so stop it before tearing
-    // the controller down, otherwise those calls run on a live stack
     nimble_port_stop();
     esp_hid_gap_deinit();
     return true;
 }
 
-bool HID::_endUsb() {return false;}
+bool HID::_endUsb() { return false; }
 
 
 
@@ -200,6 +204,7 @@ void HID::_eventCallback(void*, esp_event_base_t, int32_t id, void*) {
             break;
         case ESP_HIDD_CONNECT_EVENT:
             _inst->_connected = true;
+            _inst->_report.buttons = 0;   // a new link must not inherit old key state
             _inst->_conn_encrypted = false;
             _inst->_input_subscribed = false;
             _inst->_battery_subscribed = false;
