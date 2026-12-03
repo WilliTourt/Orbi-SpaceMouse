@@ -23,6 +23,19 @@ static const char *TAG = "sys";
 
 static inline uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+static const char* state_name(Sys::State s) {
+    switch (s) {
+        case Sys::State::Boot:        return "boot";
+        case Sys::State::SelfTest:    return "selftest";
+        case Sys::State::Calibrating: return "calibrating";
+        case Sys::State::Pairing:     return "pairing";
+        case Sys::State::Running:     return "running";
+        case Sys::State::Idle:        return "idle";
+        case Sys::State::Fault:       return "fault";
+    }
+    return "?";
+}
+
 Sys& Sys::instance() {
     static Sys s;
     return s;
@@ -125,7 +138,7 @@ void Sys::attachTasks(TaskHandle_t joy, TaskHandle_t led, TaskHandle_t hid) {
 
 void Sys::_enterState(State s) {
     if (_state == s) return;
-    SYS_I("state %d -> %d", (int)_state, (int)s);
+    SYS_I("state %s -> %s", state_name(_state), state_name(s));
     _state = s;
 }
 
@@ -295,6 +308,12 @@ void Sys::sysLoop() {
                     break;
                 }
             }
+        }
+
+        // encryption finishes after the connect event, so state move to running
+        if (_state == State::Idle && _hid.isEncrypted()) {
+            SYS_I("host ready");
+            _enterState(State::Running);
         }
 
         // a host that connects with a key we no longer have never gets past
