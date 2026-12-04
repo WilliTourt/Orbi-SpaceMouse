@@ -55,28 +55,49 @@ constexpr uint8_t CFG_PIN_AXP_IRQ = 8;
 /*** Runtime Config ***************************************************/
 
 // Everything below is what the PC-side app is allowed to change at runtime.
+// Field order matters: it is stored as one blob, so adding a field needs a
+// CFG_VERSION bump or the old blob has to be thrown away.
 struct UserConfig {
-    // joystick
-    float    joystick_deadzone_mm    = 0.06f;   // per axis displacement deadzone
+    // ---- joystick / motion ----
+    float    joystick_deadzone_mm    = 0.060f;  // per axis displacement deadzone
     float    joystick_deadzone_rad   = 0.0075f; // per axis rotation deadzone
-    float    joystick_speed_mm_s     = 60.0f;   // full travel of a 1 mm push (mm/s)
-    float    joystick_speed_rad_s    = 2.0f;    // 1 rad tilt (rad/s)
-    uint8_t  joystick_invert_mask    = 0;       // 1 means invert this axis, bit0..2 = xyz, bit3..5 = rx,ry,rz
-    float    joystick_full_scale_mm  = 1.5f;    // max push, adjust on PC
-    float    joystick_full_scale_rad = 0.14f;   // max rotation, adjust on PC
+    float    joystick_full_scale_mm  = 1.5f;    // push that maps to full hid travel
+    float    joystick_full_scale_rad = 0.14f;   // tilt that maps to full hid travel
+    float    joystick_speed_mm_s     = 60.0f;   // velocity mode: mm/s at full scale
+    float    joystick_speed_rad_s    = 2.0f;    // velocity mode: rad/s at full scale
+    float    joystick_smoothing      = 0.0f;    // 0 = off, else low pass weight 0..1
+    uint8_t  joystick_invert_mask    = 0;       // bit0..2 = xyz, bit3..5 = rx,ry,rz
+    uint8_t  joystick_output_mode    = 0;       // 0 = position, 1 = velocity
+    uint8_t  joystick_axis_map[6]    = { 0, 1, 2, 3, 4, 5 }; // out[i] = in[map[i]]
 
-    // RGB LED
-    uint8_t  led_brightness  = 30;   // percent
-    uint32_t led_color_plain = 0x000000; // 0xRRGGBB
-    bool     led_enabled     = true;
+    // ---- rgb led ----
+    bool     led_enabled         = true;
+    uint8_t  led_brightness      = 30;       // percent, applied on top of every effect
+    uint32_t led_color_plain     = 0xc8dcff; // 0xRRGGBB, used by the single colour effects
+    uint8_t  led_joystick_effect = 0;        // Led::UsrEffect::Joystick
+    uint8_t  led_key_mask        = 3;        // bit0 left key, bit1 right key flash
+    uint32_t led_color_key       = 0xffffff; // 0xRRGGBB, the key flash colour
+    uint16_t led_key_flash_ms    = 120;      // how long the flash fades out
+    bool     led_status_led      = false;    // the 0603 on the board
 
-    // HID
-    uint8_t  hid_transport = 0;         // 0 = auto, 1 = BLE only, 2 = USB only
+    // ---- hid link ----
+    uint8_t  hid_transport       = 0;   // 0 = auto, 1 = ble only, 2 = usb only
+    uint16_t hid_report_hz       = 200; // report rate cap
+    char     hid_device_name[16] = "Orbi SpaceMouse";
 
-    // calibration (written back by Joystick::calibrate)
-    bool     calib_calibrated = false;
-    float    calib_br[3] = { 0.0f, 0.0f, 0.0f };
-    float    calib_pose_zero[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    // ---- behaviour ----
+    uint16_t pairing_window_s        = 60;   // how long the pairing window stays open
+    uint16_t link_encrypt_timeout_ms = 5000; // unencrypted link is dropped after this
+
+    // ---- battery ----
+    uint8_t  pwr_low_percent      = 20;
+    uint8_t  pwr_critical_percent = 5;
+    uint16_t pwr_charge_ma        = 1400; // 300..1800, 100 mA steps
+
+    // ---- calibration, written back by Joystick::calibrate, PC only readable ----
+    bool     calib_valid         = false;
+    float    calib_br[3]         = { 0.0f, 0.0f, 0.0f };
+    float    calib_pose_zero[6]  = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 /**********************************************************************/
@@ -98,8 +119,9 @@ class Config {
     private:
         // blob = magic + version + UserConfig
         struct Blob {
-            uint16_t   magic;
+            uint32_t   magic;
             uint16_t   version;
+            uint16_t   reserved; // keeps cfg aligned
             UserConfig cfg;
         } _blob;
 
@@ -107,7 +129,7 @@ class Config {
         static constexpr const char* NVS_KEY       = "user_cfg";
 
         static constexpr uint32_t CFG_MAGIC      = 0x4F524249; // ORBI
-        static constexpr uint16_t CFG_VERSION    = 1;
+        static constexpr uint16_t CFG_VERSION    = 3;
 
         bool _ready = false;
 };

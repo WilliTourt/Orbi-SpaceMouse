@@ -39,6 +39,7 @@ bool Key::begin() {
 void Key::update() {
     if (!_ok) return;
 
+    _pressed      = false;
     _single_click = false;
     _double_click = false;
     _long_press   = false;
@@ -57,6 +58,7 @@ void Key::update() {
         _stable_lvl = lvl;
         pressed_edge  = !lvl;
         released_edge = lvl;
+        if (pressed_edge) _pressed = true;
     }
 
     switch (_state) {

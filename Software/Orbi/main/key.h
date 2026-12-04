@@ -15,6 +15,9 @@ class Key {
         // true while the key is held down
         bool isDown() const { return (_ok && (_stable_lvl == 0)); }
 
+        // one cycle pulse on the debounced press, before any click/double logic
+        bool isPressed() const { return _pressed; }
+
         bool isSingleClicked() const { return _single_click; }
         bool isDoubleClicked() const { return _double_click; }
         bool isLongPressed()   const { return _long_press; }
@@ -50,6 +53,7 @@ class Key {
         uint32_t _t_pressed    = 0; // for long press
         uint32_t _t_released   = 0; // for double click
 
+        bool     _pressed      = false;
         bool     _single_click = false;
         bool     _double_click = false;
         bool     _long_press   = false;
