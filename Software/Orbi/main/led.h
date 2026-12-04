@@ -52,26 +52,6 @@ class Led {
 
                     // ... and more (TODO
                 } joystick = Joystick::Default;
-
-                struct Key { // note: these effects should trigger when key is pressed DOWN
-                    enum class ShortPress : uint8_t {
-                        None,
-                        ShortPressL,
-                        ShortPressR,
-                        ShortPressBoth
-                    };
-                    // no double effects, will be two short effects? TODO
-
-                    enum class LongPress : uint8_t {
-                        None,
-                        LongPressL,
-                        LongPressR,
-                        LongPressBoth
-                    };
-                };
-     
-                Key::ShortPress short_press = Key::ShortPress::None;
-                Key::LongPress  long_press  = Key::LongPress::None;
             };
 
             SysStatusEffect sys = SysStatusEffect::Off;
@@ -86,9 +66,10 @@ class Led {
             KeyEvent key_event = KeyEvent::None;
 
             // key flash settings, come from user config
+            bool      key_enabled  = true;
             uint8_t   key_mask = 3;             // bit0 left, bit1 right
             uint8_t   color_key[3] = { 255, 255, 255 };
-            uint16_t  key_flash_ms = 120;
+            uint16_t  key_flash_ms = 500;
 
             // one shot system reaction, sits above the background effect
             uint32_t        event_started_ms = 0;
@@ -124,7 +105,7 @@ class Led {
         // key reactions, only shown while ReadyUsrEffect owns the strip
         void reactKey(KeyEvent event);
         // which keys flash, in which colour, for how long
-        void setKeyEffect(uint8_t mask, uint32_t rgb, uint16_t flash_ms);
+        void setKeyEffect(bool enabled, uint8_t mask, uint32_t rgb, uint16_t flash_ms);
         // one shot system reaction
         void reactEvent(SysEventEffect effect, uint32_t len_ms);
 
@@ -153,10 +134,6 @@ class Led {
         void _applyJoystick(uint32_t now_sub_start_ms);
         void _applyKey(uint32_t now_sub_start_ms);
 
-        // how long a key reaction sits over the joystick animation
-        static constexpr uint32_t KEY_SHORT_MS = 120;
-        static constexpr uint32_t KEY_LONG_MS  = 200;
-
         // colours of the system effects. boot is a rainbow and idle/ready use
         // the user colour, so those three have no constant here
         static constexpr uint8_t SYS_STATUS_EFF_CALIBRATING[3] = {   0, 200, 200 };
@@ -167,9 +144,6 @@ class Led {
 
         static constexpr uint8_t SYS_EVENT_EFF_PAIRDONE[3]     = {   0, 180,  40 };
         static constexpr uint8_t SYS_EVENT_EFF_PAIRFAIL[3]     = { 220,   0,   0 };
-
-        // the key reaction is a white flash, only its brightness changes
-        static constexpr uint8_t KEY_EVENT_EFF_FLASH[3]        = { 200, 220, 255 };
 
         WS2812      *_strip = nullptr;
         uint16_t    _led_count = 0;

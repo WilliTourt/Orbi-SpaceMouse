@@ -73,11 +73,12 @@ struct UserConfig {
     // ---- rgb led ----
     bool     led_enabled         = true;
     uint8_t  led_brightness      = 30;       // percent, applied on top of every effect
-    uint32_t led_color_plain     = 0xc8dcff; // 0xRRGGBB, used by the single colour effects
+    uint32_t led_color_plain     = 0x22ecdb; // 0xRRGGBB, used by the single colour effects
     uint8_t  led_joystick_effect = 0;        // Led::UsrEffect::Joystick
+    bool     led_key_enabled     = true;     // key presses flash the strip at all
     uint8_t  led_key_mask        = 3;        // bit0 left key, bit1 right key flash
+    uint16_t led_key_flash_ms    = 500;      // how long the flash fades out
     uint32_t led_color_key       = 0xffffff; // 0xRRGGBB, the key flash colour
-    uint16_t led_key_flash_ms    = 120;      // how long the flash fades out
     bool     led_status_led      = false;    // the 0603 on the board
 
     // ---- hid link ----
@@ -129,7 +130,7 @@ class Config {
         static constexpr const char* NVS_KEY       = "user_cfg";
 
         static constexpr uint32_t CFG_MAGIC      = 0x4F524249; // ORBI
-        static constexpr uint16_t CFG_VERSION    = 3;
+        static constexpr uint16_t CFG_VERSION    = 4;
 
         bool _ready = false;
 };

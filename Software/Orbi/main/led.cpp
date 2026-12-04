@@ -139,17 +139,20 @@ void Led::reactEvent(SysEventEffect effect, uint32_t len_ms) {
     _effects.event_len_ms     = len_ms;
 }
 
-void Led::setKeyEffect(uint8_t mask, uint32_t rgb, uint16_t flash_ms) {
+void Led::setKeyEffect(bool enabled, uint8_t mask, uint32_t rgb, uint16_t flash_ms) {
     Effects &e = _effects;
+    e.key_enabled  = enabled;
     e.key_mask     = mask & 0x03;
     e.color_key[0] = (uint8_t)(rgb >> 16);
     e.color_key[1] = (uint8_t)(rgb >> 8);
     e.color_key[2] = (uint8_t)(rgb);
-    e.key_flash_ms = flash_ms == 0 ? KEY_SHORT_MS : flash_ms;
+    e.key_flash_ms = flash_ms; // 0 means "do not flash at all"
 }
 
 void Led::reactKey(KeyEvent event) {
     Effects &e = _effects;
+    if (!e.key_enabled) return;
+
     switch (event) {
         case KeyEvent::ShortL:
         case KeyEvent::ShortR:
@@ -426,9 +429,23 @@ void Led::_applyKey(uint32_t elapsed) {
     const Effects &e = _effects;
     if (e.key_len_ms == 0) return;
 
-    // white flash that fades out over the reaction time, longer for a long press
+    // fade out over the reaction time
     const float k = 1.0f - (float)elapsed / (float)e.key_len_ms;
-    _fillAll(_scale8(e.color_key[0], k), _scale8(e.color_key[1], k), _scale8(e.color_key[2], k));
+
+    // the ring has 10 leds on a 12 hour dial, 12 and 6 o'clock are empty:
+    // index 0..4 sits at 1..5 o'clock (right), index 5..9 at 7..11 (left)
+    const bool left = (e.key_event == KeyEvent::ShortL || e.key_event == KeyEvent::LongL ||
+                       e.key_event == KeyEvent::DoubleL);
+
+    const uint16_t half = _led_count / 2;
+    const uint16_t from = left ? half : 0;
+    const uint16_t to   = left ? _led_count : half;
+
+    const uint8_t r = _scale8(e.color_key[0], k);
+    const uint8_t g = _scale8(e.color_key[1], k);
+    const uint8_t b = _scale8(e.color_key[2], k);
+
+    for (uint16_t i = from; i < to; i++) _fill(i, r, g, b);
 }
 
 /*******************************************************************************/

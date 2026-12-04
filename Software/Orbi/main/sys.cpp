@@ -65,7 +65,7 @@ bool Sys::start() {
     _led.setUsrEffects(Led::UsrEffect{ static_cast<Led::UsrEffect::Joystick>(
         uc.led_joystick_effect <= (uint8_t)Led::UsrEffect::Joystick::TiltFollowRainbow
             ? uc.led_joystick_effect : 0) });
-    _led.setKeyEffect(uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
+    _led.setKeyEffect(uc.led_key_enabled, uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
     _led.reactEvent(Led::SysEventEffect::Boot, 1200);
 
     // 3. power, so the rails and charging are known good
