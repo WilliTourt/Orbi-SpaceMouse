@@ -4,7 +4,66 @@
 #include <cmath>
 
 #include "driver/gpio.h"
+#include "esp_log.h"
 #include "esp_timer.h"
+
+#if ORBI_DEBUGGING
+static const char *TAG = "led";
+#define LED_LOG(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#else
+#define LED_LOG(fmt, ...) do {} while (0)
+#endif
+
+#if ORBI_DEBUGGING
+static const char *status_name(Led::SysStatusEffect e) {
+    switch (e) {
+        case Led::SysStatusEffect::Off:            return "off";
+        case Led::SysStatusEffect::Idle:           return "idle";
+        case Led::SysStatusEffect::Pairing:        return "pairing";
+        case Led::SysStatusEffect::ReadyUsrEffect: return "ready";
+        case Led::SysStatusEffect::Calibrating:    return "calibrating";
+        case Led::SysStatusEffect::LowBattery:     return "low battery";
+        case Led::SysStatusEffect::Charging:       return "charging";
+        case Led::SysStatusEffect::Error:          return "error";
+    }
+    return "?";
+}
+
+static const char *event_name(Led::SysEventEffect e) {
+    switch (e) {
+        case Led::SysEventEffect::Boot:     return "boot";
+        case Led::SysEventEffect::PairDone: return "pair done";
+        case Led::SysEventEffect::PairFail: return "pair fail";
+    }
+    return "?";
+}
+
+static const char *joystick_name(Led::UsrEffect::Joystick e) {
+    switch (e) {
+        case Led::UsrEffect::Joystick::Default:           return "default";
+        case Led::UsrEffect::Joystick::BreathePlain:      return "breathe plain";
+        case Led::UsrEffect::Joystick::BreatheWave:       return "breathe wave";
+        case Led::UsrEffect::Joystick::RainbowPlain:      return "rainbow plain";
+        case Led::UsrEffect::Joystick::RainbowSpin:       return "rainbow spin";
+        case Led::UsrEffect::Joystick::TiltFollowPlain:   return "tilt follow plain";
+        case Led::UsrEffect::Joystick::TiltFollowRainbow: return "tilt follow rainbow";
+    }
+    return "?";
+}
+
+static const char *key_name(Led::KeyEvent e) {
+    switch (e) {
+        case Led::KeyEvent::None:    return "none";
+        case Led::KeyEvent::ShortL:  return "short left";
+        case Led::KeyEvent::ShortR:  return "short right";
+        case Led::KeyEvent::DoubleL: return "double left";
+        case Led::KeyEvent::DoubleR: return "double right";
+        case Led::KeyEvent::LongL:   return "long left";
+        case Led::KeyEvent::LongR:   return "long right";
+    }
+    return "?";
+}
+#endif
 
 static inline uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -41,6 +100,8 @@ void Led::setBrightness(uint8_t percent) {
 void Led::setSysEffects(SysStatusEffect effect) {
     Effects &e = _effects;
     if (e.sys == effect) return;
+
+    LED_LOG("status: %s -> %s", status_name(e.sys), status_name(effect));
     e.sys = effect;
     e.sys_started = nowMs();
 
@@ -52,7 +113,10 @@ void Led::setSysEffects(SysStatusEffect effect) {
 
 void Led::setUsrEffects(const UsrEffect &usr) {
     Effects &e = _effects;
-    if (usr.joystick != e.usr.joystick) e.usr_started = nowMs();
+    if (usr.joystick != e.usr.joystick) {
+        LED_LOG("joystick effect: %s -> %s", joystick_name(e.usr.joystick), joystick_name(usr.joystick));
+        e.usr_started = nowMs();
+    }
     e.usr = usr;
 }
 
@@ -68,9 +132,20 @@ void Led::reactTilt(float x, float y) {
 }
 
 void Led::reactEvent(SysEventEffect effect, uint32_t len_ms) {
+    LED_LOG("event: %s for %lums", event_name(effect), (unsigned long)len_ms);
+
     _effects.event            = effect;
     _effects.event_started_ms = nowMs();
     _effects.event_len_ms     = len_ms;
+}
+
+void Led::setKeyEffect(uint8_t mask, uint32_t rgb, uint16_t flash_ms) {
+    Effects &e = _effects;
+    e.key_mask     = mask & 0x03;
+    e.color_key[0] = (uint8_t)(rgb >> 16);
+    e.color_key[1] = (uint8_t)(rgb >> 8);
+    e.color_key[2] = (uint8_t)(rgb);
+    e.key_flash_ms = flash_ms == 0 ? KEY_SHORT_MS : flash_ms;
 }
 
 void Led::reactKey(KeyEvent event) {
@@ -78,14 +153,20 @@ void Led::reactKey(KeyEvent event) {
     switch (event) {
         case KeyEvent::ShortL:
         case KeyEvent::ShortR:
-            e.key_len_ms = KEY_SHORT_MS;
-            break;
+        case KeyEvent::DoubleL:
+        case KeyEvent::DoubleR:
         case KeyEvent::LongL:
         case KeyEvent::LongR:
-            e.key_len_ms = KEY_LONG_MS;
+            e.key_len_ms = e.key_flash_ms;
             break;
         default: return;
     }
+
+    // the mask decides which keys are allowed to flash
+    const bool left = (event == KeyEvent::ShortL || event == KeyEvent::LongL || event == KeyEvent::DoubleL);
+    if ((left && !(e.key_mask & 0x01)) || (!left && !(e.key_mask & 0x02))) return;
+
+    LED_LOG("key reaction: %s for %lums", key_name(event), (unsigned long)e.key_len_ms);
 
     e.key_event = event;
     e.key_started_ms = nowMs();
@@ -102,11 +183,11 @@ void Led::update() {
     if (e.event_len_ms != 0) {
         _applySysEvent(e.event, now - e.event_started_ms);
     } else if (e.sys != SysStatusEffect::ReadyUsrEffect) {
-        _applySys(now);
+        _applySysEffect(now - e.sys_started);
     } else {
         if (e.key_len_ms != 0 && (now - e.key_started_ms) >= e.key_len_ms) e.key_len_ms = 0;
-        if (e.key_len_ms != 0) _applyKey(now);
-        else                _applyJoystick(now);
+        if (e.key_len_ms != 0) _applyKey(now - e.key_started_ms);
+        else                   _applyJoystick(now - e.usr_started);
     }
     _strip->refresh();
 }
@@ -120,8 +201,10 @@ void Led::_fillAll(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 void Led::_setStatusLed(bool on) {
-    gpio_set_level((gpio_num_t)CFG_PIN_STATUS_LED, on ? 1 : 0);
+    gpio_set_level((gpio_num_t)CFG_PIN_STATUS_LED, on ? 0 : 1);
 }
+
+/*** Tools *********************************************************************/
 
 void Led::_hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t &r, uint8_t &g, uint8_t &b) {
     if (s == 0) { r = g = b = v; return; }
@@ -142,123 +225,210 @@ void Led::_hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t &r, uint8_t &g, uint8_t 
     }
 }
 
-
-
-void Led::_applySys(uint32_t now) {
-    _applySysStatus(_effects.sys, now - _effects.sys_started);
+inline float Led::_breath(uint32_t now_sub_start_ms, uint32_t period_ms) {
+    const float phase = (float)(now_sub_start_ms % period_ms) / (float)period_ms;
+    return 0.5f - 0.5f * cosf(phase * 2 * M_PI);   // 0 ... 1 ... 0 cosine
 }
 
-void Led::_applySysEvent(SysEventEffect effect, uint32_t t) {
+inline bool Led::_blink(uint32_t now_sub_start_ms, uint32_t period_ms, uint32_t on_ms) {
+    return (now_sub_start_ms % period_ms) < on_ms;
+}
+
+inline uint8_t Led::_scale8(uint8_t original, float multiplier) {
+    float out = (float)original * multiplier;
+    if (out < 0.0f) return 0;
+    if (out > 255.0f) return 255;
+    return (uint8_t)out;
+}
+
+/*******************************************************************************/
+
+/*** Effects Appliers **********************************************************/
+
+void Led::_applySysEvent(SysEventEffect effect, uint32_t now_sub_start_ms) {
     switch (effect) {
+        case SysEventEffect::Boot: {
+            // one rainbow sweep that fades out, drawn as an event so a state
+            // change during startup cannot cut it short
+            constexpr uint32_t SWEEP_MS = 1200;
+            if (now_sub_start_ms >= SWEEP_MS) { _fillAll(0, 0, 0); return; }
+
+            const float k = 1.0f - (float)now_sub_start_ms / SWEEP_MS;
+            for (uint16_t i = 0; i < _led_count; i++) {
+                const uint8_t h = (uint8_t)((uint32_t)i * 255 / _led_count + now_sub_start_ms / 3);
+                uint8_t r, g, b;
+                _hsv(h, 255, _scale8(200, k), r, g, b);
+                _fill(i, r, g, b);
+            }
+            return;
+        }
+
         case SysEventEffect::PairDone: {
-            // TODO
+            // two short flashes
+            const bool on = (now_sub_start_ms < 120) || (now_sub_start_ms > 260 && now_sub_start_ms < 380);
+            _fillAll(on ? SYS_EVENT_EFF_PAIRDONE[0] : 0,
+                     on ? SYS_EVENT_EFF_PAIRDONE[1] : 0,
+                     on ? SYS_EVENT_EFF_PAIRDONE[2] : 0);
             return;
         }
 
         case SysEventEffect::PairFail: {
-            // TODO
+            // three short flashes, the window length caps it anyway
+            const bool on = _blink(now_sub_start_ms, 260, 130);
+            _fillAll(on ? SYS_EVENT_EFF_PAIRFAIL[0] : 0,
+                     on ? SYS_EVENT_EFF_PAIRFAIL[1] : 0,
+                     on ? SYS_EVENT_EFF_PAIRFAIL[2] : 0);
             return;
         }
     }
 }
 
-void Led::_applySysStatus(SysStatusEffect effect, uint32_t t) {
-    switch (effect) {
+void Led::_applySysEffect(uint32_t now_sub_start_ms) {
+    const Effects &e = _effects;
+
+    switch (e.sys) {
         case SysStatusEffect::Off:
             _fillAll(0, 0, 0);
             return;
 
-        case SysStatusEffect::Boot: {
-            // TODO
-            return;
-        }
-
         case SysStatusEffect::Idle: {
-            // TODO
+            // barely alive: breathing in the user colour
+            const float k = 0.05f + 0.12f * _breath(now_sub_start_ms, 3200);
+            const uint8_t *c = e.color_plain;
+            _fillAll(_scale8(c[0], k), _scale8(c[1], k), _scale8(c[2], k));
             return;
         }
 
         case SysStatusEffect::ReadyUsrEffect: {
-            // TODO
+            // the joystick effects own the strip in this state, this is only a
+            // fallback for a first frame
+            _fillAll(e.color_plain[0], e.color_plain[1], e.color_plain[2]);
             return;
         }
 
         case SysStatusEffect::Calibrating: {
-            // TODO
+            // blue blink, tells "do not touch"
+            const bool on = _blink(now_sub_start_ms, 600, 300);
+            _fillAll(on ? SYS_STATUS_EFF_CALIBRATING[0] : 0,
+                     on ? SYS_STATUS_EFF_CALIBRATING[1] : 0,
+                     on ? SYS_STATUS_EFF_CALIBRATING[2] : 0);
             return;
         }
 
         case SysStatusEffect::LowBattery: {
-            // TODO
+            // amber pulse
+            const float k = 0.15f + 0.85f * _breath(now_sub_start_ms, 1200);
+            _fillAll(_scale8(SYS_STATUS_EFF_LOWBATTERY[0], k),
+                     _scale8(SYS_STATUS_EFF_LOWBATTERY[1], k),
+                     _scale8(SYS_STATUS_EFF_LOWBATTERY[2], k));
             return;
         }
 
         case SysStatusEffect::Charging: {
-            // TODO
+            // green breathing
+            const float k = 0.10f + 0.60f * _breath(now_sub_start_ms, 2500);
+            _fillAll(_scale8(SYS_STATUS_EFF_CHARGING[0], k),
+                     _scale8(SYS_STATUS_EFF_CHARGING[1], k),
+                     _scale8(SYS_STATUS_EFF_CHARGING[2], k));
             return;
         }
 
         case SysStatusEffect::Pairing: {
-            // TODO
+            // slow blue blink while advertising
+            const bool on = _blink(now_sub_start_ms, 800, 400);
+            _fillAll(on ? SYS_STATUS_EFF_PAIRING[0] : 0,
+                     on ? SYS_STATUS_EFF_PAIRING[1] : 0,
+                     on ? SYS_STATUS_EFF_PAIRING[2] : 0);
             return;
         }
 
         case SysStatusEffect::Error: {
-            // TODO
+            // red fast blink
+            const bool on = _blink(now_sub_start_ms, 160, 80);
+            _fillAll(on ? SYS_STATUS_EFF_ERROR[0] : 0,
+                     on ? SYS_STATUS_EFF_ERROR[1] : 0,
+                     on ? SYS_STATUS_EFF_ERROR[2] : 0);
             return;
         }
     }
 }
 
-void Led::_applyJoystick(uint32_t now) {
+void Led::_applyJoystick(uint32_t t) {
     const Effects &e = _effects;
-    const uint32_t t = now - e.usr_started;
-    uint8_t r = 0, g = 0, b = 0;
+    const uint8_t *c = e.color_plain;
 
     float mag = sqrtf(e.tilt_x * e.tilt_x + e.tilt_y * e.tilt_y);
     if (mag > 1.0f) mag = 1.0f;
 
     switch (e.usr.joystick) {
         case UsrEffect::Joystick::Default:
-            _fillAll(e.color_plain[0], e.color_plain[1], e.color_plain[2]);
+            _fillAll(c[0], c[1], c[2]);
             return;
 
         case UsrEffect::Joystick::BreathePlain: {
-            // TODO
+            const float k = 0.10f + 0.90f * _breath(t, 3000);
+            _fillAll(_scale8(c[0], k), _scale8(c[1], k), _scale8(c[2], k));
             return;
         }
 
         case UsrEffect::Joystick::BreatheWave: {
-            // TODO
+            // one bright lobe runs around the strip every 2s
+            const float spin = (float)(t % 2000) / 2000.0f;
+            for (uint16_t i = 0; i < _led_count; i++) {
+                const float ph = (float)i / (float)_led_count - spin;
+                const float k = 0.15f + 0.85f * (0.5f + 0.5f * cosf(ph * 6.2831853f));
+                _fill(i, _scale8(c[0], k), _scale8(c[1], k), _scale8(c[2], k));
+            }
             return;
         }
 
         case UsrEffect::Joystick::RainbowPlain: {
-            // TODO
+            for (uint16_t i = 0; i < _led_count; i++) {
+                uint8_t r, g, b;
+                _hsv((uint8_t)((uint32_t)i * 255 / _led_count), 255, 180, r, g, b);
+                _fill(i, r, g, b);
+            }
             return;
         }
 
         case UsrEffect::Joystick::RainbowSpin: {
-            // TODO
+            for (uint16_t i = 0; i < _led_count; i++) {
+                uint8_t r, g, b;
+                _hsv((uint8_t)((uint32_t)i * 255 / _led_count + t / 8), 255, 180, r, g, b);
+                _fill(i, r, g, b);
+            }
             return;
         }
 
         case UsrEffect::Joystick::TiltFollowPlain: {
-            // TODO
+            // brightness follows how far the stick is pushed
+            const float k = 0.10f + 0.90f * mag;
+            _fillAll(_scale8(c[0], k), _scale8(c[1], k), _scale8(c[2], k));
             return;
         }
 
         case UsrEffect::Joystick::TiltFollowRainbow: {
-            // TODO
+            // hue follows the direction of the tilt, brightness its length
+            const float ang = atan2f(e.tilt_y, e.tilt_x);            // -pi .. pi
+            const uint8_t base = (uint8_t)((ang + 3.1415927f) * 40.6f);
+            const uint8_t v = _scale8(180, 0.15f + 0.85f * mag);
+            for (uint16_t i = 0; i < _led_count; i++) {
+                uint8_t r, g, b;
+                _hsv((uint8_t)(base + (uint32_t)i * 255 / _led_count), 255, v, r, g, b);
+                _fill(i, r, g, b);
+            }
             return;
         }
     }
 }
 
-void Led::_applyKey(uint32_t now) {
+void Led::_applyKey(uint32_t elapsed) {
     const Effects &e = _effects;
+    if (e.key_len_ms == 0) return;
 
-    // uint8_t r, g, b;
-    // e.key_event == KeyEvent::Short ? /*TODO*/ : /*TODO*/;
-    // _fillAll(r, g, b);
+    // white flash that fades out over the reaction time, longer for a long press
+    const float k = 1.0f - (float)elapsed / (float)e.key_len_ms;
+    _fillAll(_scale8(e.color_key[0], k), _scale8(e.color_key[1], k), _scale8(e.color_key[2], k));
 }
+
+/*******************************************************************************/

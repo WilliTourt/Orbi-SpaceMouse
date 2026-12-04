@@ -7,7 +7,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
+#if ORBI_DEBUGGING
 static const char *TAG = "sys";
+#endif
 
 
 
@@ -23,6 +25,7 @@ static const char *TAG = "sys";
 
 static inline uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+#if ORBI_DEBUGGING
 static const char* state_name(Sys::State s) {
     switch (s) {
         case Sys::State::Boot:        return "boot";
@@ -35,6 +38,7 @@ static const char* state_name(Sys::State s) {
     }
     return "?";
 }
+#endif
 
 Sys& Sys::instance() {
     static Sys s;
@@ -53,8 +57,16 @@ bool Sys::start() {
     // 2. lights
     if (!_led.begin(CFG_PIN_WS2812, CFG_WS2812_COUNT)) SYS_E("led: begin failed");
     else                                                  SYS_I("led: ok (%u leds)", CFG_WS2812_COUNT);
-    _led.setBrightness(_cfg.get().led_brightness);
-    _led.setSysEffects(Led::SysStatusEffect::Boot);
+    const UserConfig &uc = _cfg.get();
+    _led.setBrightness(uc.led_enabled ? uc.led_brightness : 0);
+    _led.setPlainColor((uint8_t)(uc.led_color_plain >> 16),
+                       (uint8_t)(uc.led_color_plain >> 8),
+                       (uint8_t)(uc.led_color_plain));
+    _led.setUsrEffects(Led::UsrEffect{ static_cast<Led::UsrEffect::Joystick>(
+        uc.led_joystick_effect <= (uint8_t)Led::UsrEffect::Joystick::TiltFollowRainbow
+            ? uc.led_joystick_effect : 0) });
+    _led.setKeyEffect(uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
+    _led.reactEvent(Led::SysEventEffect::Boot, 1200);
 
     // 3. power, so the rails and charging are known good
     if (!_pwr.begin(CFG_PIN_AXP_IRQ)) {
@@ -79,8 +91,8 @@ bool Sys::start() {
         _enterState(State::Calibrating);
         if (_joy.calibrate()) {
             SYS_I("joy: calibrated");
-            if (!_cfg.get().calib_calibrated) {
-                _cfg.get().calib_calibrated = true;
+            if (!_cfg.get().calib_valid) {
+                _cfg.get().calib_valid = true;
                 _cfg.save();
             }
             _enterState(State::Running);
@@ -90,7 +102,7 @@ bool Sys::start() {
         }
     }
 
-    // 6. host link   TODO: how about cheking wire connection to decide transtype
+    // 6. host link, the transport follows usb in/out: see HID_BIT_USE_USB/BLE
     if (!_hid.begin(_cfg.get().hid_transport == 2 ? HID::TransType::Usb : HID::TransType::Ble)) {
         SYS_E("hid: begin failed, transport=%u", (unsigned)_cfg.get().hid_transport);
     } else {
@@ -155,7 +167,7 @@ Led::SysStatusEffect Sys::_pickLedEffect(State s, uint8_t battery, bool usb, boo
         case State::Idle:        return Led::SysStatusEffect::Idle;
         case State::Boot:
         case State::SelfTest:
-        default:                 return Led::SysStatusEffect::Boot;
+        default:                 return Led::SysStatusEffect::Idle;
     }
 }
 
@@ -266,34 +278,36 @@ void Sys::sysLoop() {
                     _last_activity_ms = now_ms();
                     // hid button bits: 0..2 = key1 click/double/long, 3..5 = key2
                     switch (msg.event.key) {
+                        case tasks::KeyEvent::Key1_Press:
+                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY1_PRESS, eSetBits);
+                            break;
+
                         case tasks::KeyEvent::Key1_Click:
                             if (_hid_task) xTaskNotify(_hid_task, HID_BIT_KEY1_SHORT, eSetBits);
-                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY1_SHORT, eSetBits);
+                            break;
+
+                        case tasks::KeyEvent::Key2_Press:
+                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY2_PRESS, eSetBits);
                             break;
 
                         case tasks::KeyEvent::Key1_Double:
                             if (_hid_task) xTaskNotify(_hid_task, HID_BIT_KEY1_DOUBLE, eSetBits);
-                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY1_DOUBLE, eSetBits);
                             break;
 
                         case tasks::KeyEvent::Key1_Long:
                             if (_hid_task) xTaskNotify(_hid_task, HID_BIT_KEY1_LONG, eSetBits);
-                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY1_LONG, eSetBits);
                             break;
 
                         case tasks::KeyEvent::Key2_Click:
                             if (_hid_task) xTaskNotify(_hid_task, HID_BIT_KEY2_SHORT, eSetBits);
-                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY2_SHORT, eSetBits);
                             break;
 
                         case tasks::KeyEvent::Key2_Double:
                             if (_hid_task) xTaskNotify(_hid_task, HID_BIT_KEY2_DOUBLE, eSetBits);
-                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY2_DOUBLE, eSetBits);
                             break;
 
                         case tasks::KeyEvent::Key2_Long:
                             if (_hid_task) xTaskNotify(_hid_task, HID_BIT_KEY2_LONG, eSetBits);
-                            if (_led_task) xTaskNotify(_led_task, LED_BIT_KEY2_LONG, eSetBits);
                             break;
 
                         case tasks::KeyEvent::Both_Long:
@@ -419,7 +433,8 @@ void Sys::keyLoop() {
             keys[i]->update();
 
             msg.src = Message::Source::Key;
-            if      (keys[i]->isSingleClicked()) { msg.event.key = (i ? tskKeyEvent::Key2_Click  : tskKeyEvent::Key1_Click);  }
+            if      (keys[i]->isPressed())       { msg.event.key = (i ? tskKeyEvent::Key2_Press  : tskKeyEvent::Key1_Press);  }
+            else if (keys[i]->isSingleClicked()) { msg.event.key = (i ? tskKeyEvent::Key2_Click  : tskKeyEvent::Key1_Click);  }
             else if (keys[i]->isDoubleClicked()) { msg.event.key = (i ? tskKeyEvent::Key2_Double : tskKeyEvent::Key1_Double); }
             else if (keys[i]->isLongPressed())   { msg.event.key = (i ? tskKeyEvent::Key2_Long   : tskKeyEvent::Key1_Long);   }
             else { msg.event.key = tskKeyEvent::None; }
@@ -520,13 +535,9 @@ void Sys::ledLoop() {
 
         // key reactions notif
         if (xTaskNotifyWait(0, 0xFFFFFFFF, &notif_bits, 0) == pdTRUE) {
-            if (notif_bits & LED_BIT_KEY1_SHORT)  _led.reactKey(Led::KeyEvent::ShortR);
-            if (notif_bits & LED_BIT_KEY1_DOUBLE) _led.reactKey(Led::KeyEvent::DoubleR);
-            if (notif_bits & LED_BIT_KEY1_LONG)   _led.reactKey(Led::KeyEvent::LongR);
-            if (notif_bits & LED_BIT_KEY2_SHORT)  _led.reactKey(Led::KeyEvent::ShortL);
-            if (notif_bits & LED_BIT_KEY2_DOUBLE) _led.reactKey(Led::KeyEvent::DoubleL);
-            if (notif_bits & LED_BIT_KEY2_LONG)   _led.reactKey(Led::KeyEvent::LongL);
-            // TODO: bits OR operation in reactKey?
+            if (notif_bits & LED_BIT_KEY1_PRESS) _led.reactKey(Led::KeyEvent::ShortR);
+            if (notif_bits & LED_BIT_KEY2_PRESS) _led.reactKey(Led::KeyEvent::ShortL);
+
             if (notif_bits & LED_BIT_PAIR_DONE) _led.reactEvent(Led::SysEventEffect::PairDone, 600);
             if (notif_bits & LED_BIT_PAIR_FAIL) _led.reactEvent(Led::SysEventEffect::PairFail, 600);
 

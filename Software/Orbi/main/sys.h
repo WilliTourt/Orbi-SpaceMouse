@@ -136,12 +136,9 @@ class Sys {
         static constexpr uint32_t HID_BIT_USE_BLE     = 1u << 7;
 
         // led notification bits
-        static constexpr uint32_t LED_BIT_KEY1_SHORT  = HID_BIT_KEY1_SHORT;
-        static constexpr uint32_t LED_BIT_KEY1_DOUBLE = HID_BIT_KEY1_DOUBLE;
-        static constexpr uint32_t LED_BIT_KEY1_LONG   = HID_BIT_KEY1_LONG;
-        static constexpr uint32_t LED_BIT_KEY2_SHORT  = HID_BIT_KEY2_SHORT;
-        static constexpr uint32_t LED_BIT_KEY2_DOUBLE = HID_BIT_KEY2_DOUBLE;
-        static constexpr uint32_t LED_BIT_KEY2_LONG   = HID_BIT_KEY2_LONG;
+        // the led reacts to the press edge, click/double/long only feed hid
+        static constexpr uint32_t LED_BIT_KEY1_PRESS  = 1u << 0;
+        static constexpr uint32_t LED_BIT_KEY2_PRESS  = 1u << 1;
         static constexpr uint32_t LED_BIT_PAIR_DONE   = 1u << 6;
         static constexpr uint32_t LED_BIT_PAIRING     = 1u << 7;
         static constexpr uint32_t LED_BIT_PAIR_FAIL   = 1u << 8;
