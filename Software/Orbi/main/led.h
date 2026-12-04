@@ -91,7 +91,7 @@ class Led {
         bool begin(uint8_t pin, uint16_t led_cnt);
         bool isReady() { return _strip != nullptr; }
 
-        void setBrightness(uint8_t percent);
+        void setBasicBrightness(uint8_t percent);
         void setGamma(float gamma);
         void setWhiteBalance(uint8_t r, uint8_t g, uint8_t b);
         void setStatusEffect(SysStatusEffect effect);
@@ -126,17 +126,43 @@ class Led {
 
         // tool to convert hsv to rgb
         void _hsvToRgb(uint8_t h, uint8_t s, uint8_t v, uint8_t &r, uint8_t &g, uint8_t &b);
+
+        // a breathing effect swings between the two bounds once per period
+        struct BreathEffectSpec {
+            float    min_brightness;
+            float    max_brightness;
+            uint32_t period_ms;
+        };
+
+        // a square wave, lit for the first lit_duration_ms of every period
+        struct BlinkEffectSpec {
+            uint32_t lit_duration_ms;
+            uint32_t period_ms;
+        };
+
+        // a list of lit effect intervals, add or remove entries to change event blinks
+        // used by pairing effect (event) now
+        struct BlinkInterval {
+            uint16_t start_ms; // lit start
+            uint16_t end_ms;   // lit end
+        };
         // helpers used by every effect
-        static inline float _breath(uint32_t elapsed_ms, uint32_t period_ms);
-        static inline bool _blink(uint32_t elapsed_ms, uint32_t period_ms, uint32_t on_ms);
+        static inline float _breathLevel(const BreathEffectSpec &spec, uint32_t elapsed_ms);
+        static inline bool  _blinkLit(const BlinkEffectSpec &spec, uint32_t elapsed_ms);
+        static inline bool  _blinkIntervals(const BlinkInterval *intervals, size_t count, uint32_t elapsed_ms);
         static inline uint8_t _scale8(uint8_t original, float multiplier);
-        
+
         void _renderStatusEffect(uint32_t elapsed_ms);
         void _renderEventEffect(SysEventEffect effect, uint32_t elapsed_ms);
         void _renderJoystickEffect(uint32_t elapsed_ms);
         void _renderKeyFlash(uint32_t elapsed_ms);
 
-        // colors of the system effects
+        // NOTE: an RGB led PWM = basic brightness * _lut[effect brightness * effect color] * white balance
+        // which _lut is a sRGB to linear val converter, 
+        // and effect brightness = minimum + range * curve
+        // the curve is a sine or a square wave, effect brightness and curve are both 0 to 1
+
+        // effect colors of the system effects
         static constexpr uint8_t STATUS_EFFECT_CALIBRATING[3] = {   0, 200, 200 };
         static constexpr uint8_t STATUS_EFFECT_PAIRING[3]     = {   0,  60, 220 };
         static constexpr uint8_t STATUS_EFFECT_LOWBATTERY[3]  = { 255, 140,   0 };
@@ -146,46 +172,36 @@ class Led {
         static constexpr uint8_t EVENT_EFFECT_PAIRDONE[3]     = {   0, 180,  40 };
         static constexpr uint8_t EVENT_EFFECT_PAIRFAIL[3]     = { 220,   0,   0 };
 
-        // brightness of an effect is "minimum + range * curve", the curve is a
-        // breathing sine or a square wave, both 0 .. 1
-        static constexpr uint32_t STATUS_EFFECT_BOOT_SWEEP_MS          = 1200;
-        static constexpr uint8_t  STATUS_EFFECT_BOOT_SWEEP_VALUE       = 200;
-        static constexpr uint32_t STATUS_EFFECT_BOOT_HUE_STEP_MS       = 3;   // one hue step per this many ms
+        // system effect brightness control
+        static constexpr uint32_t STATUS_EFFECT_BOOT_SWEEP_MS    = 1200;
+        static constexpr uint8_t  STATUS_EFFECT_BOOT_SWEEP_VALUE = 200;
+        static constexpr uint32_t STATUS_EFFECT_BOOT_HUE_STEP_MS = 3;   // one hue step per this many ms
 
-        static constexpr uint32_t STATUS_EFFECT_IDLE_PERIOD_MS         = 3200;
-        static constexpr float    STATUS_EFFECT_IDLE_MIN_SCALE         = 0.05f;
-        static constexpr float    STATUS_EFFECT_IDLE_RANGE_SCALE       = 0.12f;
+        static constexpr BreathEffectSpec STATUS_EFFECT_IDLE_BREATH = { 0.05f, 0.17f, 3200 };
+        static constexpr BlinkEffectSpec  STATUS_EFFECT_CALIBRATING_BLINK = { 300, 600 };
+        static constexpr BreathEffectSpec STATUS_EFFECT_LOWBATTERY_BREATH = { 0.15f, 1.00f, 1200 };
+        static constexpr BreathEffectSpec STATUS_EFFECT_CHARGING_BREATH = { 0.10f, 0.70f, 2500 };
+        static constexpr BlinkEffectSpec  STATUS_EFFECT_PAIRING_BLINK = { 400, 800 };
+        static constexpr BlinkEffectSpec  STATUS_EFFECT_ERROR_BLINK = { 80, 160 };
 
-        static constexpr uint32_t STATUS_EFFECT_CALIBRATING_PERIOD_MS  = 600;
-        static constexpr uint32_t STATUS_EFFECT_CALIBRATING_ON_MS      = 300;
+        // blink intervals for the pairing effects
+        static constexpr BlinkInterval EVENT_EFFECT_PAIRDONE_INTERVALS[] = {
+            {   0, 220 },
+            { 440, 660 },
+            { 880, 1100 }
+        };
+        static constexpr BlinkInterval EVENT_EFFECT_PAIRFAIL_INTERVALS[] = {
+            {   0, 130 },
+            { 260, 390 },
+            { 520, 650 },
+            { 780, 910 },
+            { 1040, 1170 }
+        };
 
-        static constexpr uint32_t STATUS_EFFECT_LOWBATTERY_PERIOD_MS   = 1200;
-        static constexpr float    STATUS_EFFECT_LOWBATTERY_MIN_SCALE   = 0.15f;
-        static constexpr float    STATUS_EFFECT_LOWBATTERY_RANGE_SCALE = 0.85f;
-
-        static constexpr uint32_t STATUS_EFFECT_CHARGING_PERIOD_MS     = 2500;
-        static constexpr float    STATUS_EFFECT_CHARGING_MIN_SCALE     = 0.10f;
-        static constexpr float    STATUS_EFFECT_CHARGING_RANGE_SCALE   = 0.60f;
-
-        static constexpr uint32_t STATUS_EFFECT_PAIRING_PERIOD_MS      = 800;
-        static constexpr uint32_t STATUS_EFFECT_PAIRING_ON_MS          = 400;
-
-        static constexpr uint32_t STATUS_EFFECT_ERROR_PERIOD_MS        = 160;
-        static constexpr uint32_t STATUS_EFFECT_ERROR_ON_MS            = 80;
-
-        static constexpr uint32_t EVENT_EFFECT_PAIRDONE_FIRST_MS       = 120;
-        static constexpr uint32_t EVENT_EFFECT_PAIRDONE_SECOND_FROM_MS = 260;
-        static constexpr uint32_t EVENT_EFFECT_PAIRDONE_SECOND_TO_MS   = 380;
-        static constexpr uint32_t EVENT_EFFECT_PAIRFAIL_PERIOD_MS      = 260;
-        static constexpr uint32_t EVENT_EFFECT_PAIRFAIL_ON_MS          = 130;
-
-        static constexpr uint32_t USER_EFFECT_BREATHE_PERIOD_MS        = 3000;
-        static constexpr float    USER_EFFECT_BREATHE_MIN_SCALE        = 0.10f;
-        static constexpr float    USER_EFFECT_BREATHE_RANGE_SCALE      = 0.90f;
- 
-        static constexpr uint32_t USER_EFFECT_WAVE_PERIOD_MS           = 2000;
-        static constexpr float    USER_EFFECT_WAVE_MIN_SCALE           = 0.15f;
-        static constexpr float    USER_EFFECT_WAVE_RANGE_SCALE         = 0.85f;
+        // user effect brightness control
+        static constexpr BreathEffectSpec USER_EFFECT_BREATHE = { 0.10f, 1.00f, 3000 };
+        static constexpr BreathEffectSpec USER_EFFECT_WAVE = { 0.15f, 1.00f, 2000 };
+        static constexpr BreathEffectSpec USER_EFFECT_TILT = { 0.10f, 1.00f, 0 };
  
         static constexpr uint8_t  USER_EFFECT_RAINBOW_VALUE            = 180;
         static constexpr uint32_t USER_EFFECT_RAINBOW_SPIN_MS_PER_STEP = 8;  // one hue step per this many ms

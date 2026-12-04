@@ -58,7 +58,7 @@ bool Sys::start() {
     if (!_led.begin(CFG_PIN_WS2812, CFG_WS2812_COUNT)) SYS_E("led: begin failed");
     else                                                  SYS_I("led: ok (%u leds)", CFG_WS2812_COUNT);
     const UserConfig &uc = _cfg.get();
-    _led.setBrightness(uc.led_enabled ? uc.led_brightness : 0);
+    _led.setBasicBrightness(uc.led_enabled ? uc.led_brightness : 0);
     _led.setGamma(uc.led_gamma);
     _led.setWhiteBalance(uc.led_wb[0], uc.led_wb[1], uc.led_wb[2]);
     _led.setPlainColor((uint8_t)(uc.led_color_plain >> 16),

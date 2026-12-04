@@ -68,7 +68,7 @@ void WS2812::setColor(uint8_t r, uint8_t g, uint8_t b) {
 
 // void WS2812::setBrightness(uint16_t index, uint8_t percent) {}
 
-void WS2812::setBrightness(uint8_t percent) {
+void WS2812::setBasicBrightness(uint8_t percent) {
     percent = (percent > 100) ? 100 : percent;
     _brightness = percent;
 }

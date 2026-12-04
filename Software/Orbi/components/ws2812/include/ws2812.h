@@ -12,7 +12,7 @@ class WS2812 {
         void setColor(uint16_t index, uint8_t r, uint8_t g, uint8_t b);
         void setColor(uint8_t r, uint8_t g, uint8_t b);
         // void setBrightness(uint16_t index, uint8_t percent);
-        void setBrightness(uint8_t percent);
+        void setBasicBrightness(uint8_t percent);
 
         void setGamma(float gamma);
         float getGamma() const { return _gamma; }
