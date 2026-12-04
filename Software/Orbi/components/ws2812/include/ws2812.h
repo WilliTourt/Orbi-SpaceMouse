@@ -14,17 +14,29 @@ class WS2812 {
         // void setBrightness(uint16_t index, uint8_t percent);
         void setBrightness(uint8_t percent);
 
+        void setGamma(float gamma);
+        float getGamma() const { return _gamma; }
+
+        // per channel gain, compensates the different led effciencies
+        void setWhiteBalance(uint8_t r, uint8_t g, uint8_t b);
+        const uint8_t *getWhiteBalance() const { return _white_balance; }
+
         void refresh();
         void reset();
 
     private:
-        uint8_t _mb(uint8_t chn); // map brightness
+        uint8_t _mapBrightness(uint8_t color_hex, uint8_t channel); // from sRGB to linear pwm val
+        void    _rebuildLut(float gamma); // calc lut after gamma changed
 
         uint8_t _pin;
         uint16_t _num_leds;
-        uint8_t _brightness;
-        led_strip_handle_t _strip;        // led_strip_t*
 
         using RGB = uint8_t[3];
         RGB* _color;
+        uint8_t _brightness;
+        float   _gamma;
+        RGB _white_balance; // ws2812 rgb effciency is different for each channel, wb used for compensation
+        uint8_t _lut[256];  // from sRGB to linear with gamma applied
+
+        led_strip_handle_t _strip; // led_strip_t*
 };

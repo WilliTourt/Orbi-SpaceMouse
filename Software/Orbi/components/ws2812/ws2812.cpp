@@ -1,9 +1,14 @@
 #include "ws2812.h"
 #include <new>
 #include <cstring>
+#include <cmath>
 
-WS2812::WS2812(uint8_t pin, uint16_t num_leds)
-    : _pin(pin), _num_leds(num_leds), _brightness(50), _strip(nullptr), _color(nullptr) {}
+WS2812::WS2812(uint8_t pin, uint16_t num_leds) :
+    _pin(pin), _num_leds(num_leds), _color(nullptr),
+    _brightness(50), _gamma(2.2f), _white_balance{ 255, 255, 255 },
+    _strip(nullptr) {
+    _rebuildLut(_gamma);
+}
 
 WS2812::~WS2812() {
     if (_strip) led_strip_del(_strip);
@@ -68,11 +73,34 @@ void WS2812::setBrightness(uint8_t percent) {
     _brightness = percent;
 }
 
+void WS2812::setGamma(float gamma) {
+    if (gamma < 1.0f) gamma = 1.0f;
+    if (gamma > 4.0f) gamma = 4.0f;
+    _gamma = gamma;
+    _rebuildLut(gamma);
+}
+
+void WS2812::setWhiteBalance(uint8_t r, uint8_t g, uint8_t b) {
+    _white_balance[0] = r;
+    _white_balance[1] = g;
+    _white_balance[2] = b;
+}
+
+void WS2812::_rebuildLut(float gamma) {
+    for (int i = 0; i < 256; i++) {
+        const float linear = powf((float)i / 255.0f, gamma);
+        float out = linear * 255.0f;
+        if (out < 0.0f) out = 0.0f;
+        if (out > 255.0f) out = 255.0f;
+        _lut[i] = (uint8_t)(out + 0.5f);
+    }
+}
+
 void WS2812::refresh() {
     if (!_strip) return;
     for (uint16_t i = 0; i < _num_leds; ++i) {
         led_strip_set_pixel(_strip, i,
-            _mb(_color[i][0]), _mb(_color[i][1]), _mb(_color[i][2]));
+            _mapBrightness(_color[i][0], 0), _mapBrightness(_color[i][1], 1), _mapBrightness(_color[i][2], 2));
     }
 
     led_strip_refresh(_strip);
@@ -85,6 +113,9 @@ void WS2812::reset() {
     led_strip_clear(_strip);
 }
 
-uint8_t WS2812::_mb(uint8_t chn) {
-    return chn * _brightness / 100;
+uint8_t WS2812::_mapBrightness(uint8_t color_hex, uint8_t channel) {
+    uint32_t linear_out = _lut[color_hex];
+    linear_out = linear_out * _white_balance[channel] / 255; // white balance in linear light
+    linear_out = linear_out * _brightness / 100;             // then dim
+    return linear_out > 255 ? 255 : (uint8_t)linear_out;
 }

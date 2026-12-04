@@ -73,6 +73,8 @@ struct UserConfig {
     // ---- rgb led ----
     bool     led_enabled         = true;
     uint8_t  led_brightness      = 30;       // percent, applied on top of every effect
+    float    led_gamma           = 1.70f;    // srgb like response of the strip
+    uint8_t  led_wb[3]           = { 227, 255, 145 }; // per channel gain, max = 255
     uint32_t led_color_plain     = 0x22ecdb; // 0xRRGGBB, used by the single colour effects
     uint8_t  led_joystick_effect = 0;        // Led::UsrEffect::Joystick
     bool     led_key_enabled     = true;     // key presses flash the strip at all
@@ -130,7 +132,7 @@ class Config {
         static constexpr const char* NVS_KEY       = "user_cfg";
 
         static constexpr uint32_t CFG_MAGIC      = 0x4F524249; // ORBI
-        static constexpr uint16_t CFG_VERSION    = 4;
+        static constexpr uint16_t CFG_VERSION    = 6;
 
         bool _ready = false;
 };
