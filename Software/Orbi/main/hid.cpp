@@ -16,7 +16,7 @@
 
 #include "esp_log.h"
 
-static const char *TAG = "hid";
+static const char *TAG = "HID";
 
 extern "C" void ble_store_config_init(void);
 

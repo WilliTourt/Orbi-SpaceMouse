@@ -8,7 +8,7 @@
 #include "esp_timer.h"
 
 #if ORBI_DEBUGGING
-static const char *TAG = "sys";
+static const char *TAG = "SYS";
 #endif
 
 
@@ -59,13 +59,15 @@ bool Sys::start() {
     else                                                  SYS_I("led: ok (%u leds)", CFG_WS2812_COUNT);
     const UserConfig &uc = _cfg.get();
     _led.setBrightness(uc.led_enabled ? uc.led_brightness : 0);
+    _led.setGamma(uc.led_gamma);
+    _led.setWhiteBalance(uc.led_wb[0], uc.led_wb[1], uc.led_wb[2]);
     _led.setPlainColor((uint8_t)(uc.led_color_plain >> 16),
                        (uint8_t)(uc.led_color_plain >> 8),
                        (uint8_t)(uc.led_color_plain));
-    _led.setUsrEffects(Led::UsrEffect{ static_cast<Led::UsrEffect::Joystick>(
-        uc.led_joystick_effect <= (uint8_t)Led::UsrEffect::Joystick::TiltFollowRainbow
+    _led.setUserEffect(Led::UserEffect{ static_cast<Led::UserEffect::Joystick>(
+        uc.led_joystick_effect <= (uint8_t)Led::UserEffect::Joystick::TiltFollowRainbow
             ? uc.led_joystick_effect : 0) });
-    _led.setKeyEffect(uc.led_key_enabled, uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
+    _led.setKeyFlash(uc.led_key_enabled, uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
     _led.reactEvent(Led::SysEventEffect::Boot, 1200);
 
     // 3. power, so the rails and charging are known good
@@ -524,13 +526,13 @@ void Sys::ledLoop() {
     Motion::Pose pose_now;
     uint32_t notif_bits = 0;
 
-    typedef Led::UsrEffect::Joystick LedJoystickEffect;
+    typedef Led::UserEffect::Joystick LedJoystickEffect;
 
     for (;;) {
         // effect changes queue
-        Led::SysStatusEffect sys_eff = _led.getSysEffects();
+        Led::SysStatusEffect sys_eff = _led.getStatusEffect();
         if (xQueueReceive(_led_syseff_queue, &sys_eff, 0) == pdTRUE) {
-            _led.setSysEffects(sys_eff);
+            _led.setStatusEffect(sys_eff);
         }
 
         // key reactions notif
@@ -543,7 +545,7 @@ void Sys::ledLoop() {
 
         }
 
-        Led::UsrEffect usr_eff = _led.getUsrEffects();
+        Led::UserEffect usr_eff = _led.getUserEffect();
         if (usr_eff.joystick == LedJoystickEffect::TiltFollowPlain ||
             usr_eff.joystick == LedJoystickEffect::TiltFollowRainbow) {
             if (xQueueReceive(_led_pose_queue, &pose_now, pdMS_TO_TICKS(1)) == pdTRUE) {

@@ -37,11 +37,11 @@ bool tasks::start() {
     TaskHandle_t h_led = nullptr;
     TaskHandle_t h_hid = nullptr;
 
-    ok &= xTaskCreatePinnedToCore(keyTask, "key", KEY_STACK, nullptr, KEY_PRIO, nullptr, 0);
-    ok &= xTaskCreatePinnedToCore(joyTask, "joy", JOY_STACK, nullptr, JOY_PRIO, &h_joy, 0);
-    ok &= xTaskCreatePinnedToCore(hidTask, "hid", HID_STACK, nullptr, HID_PRIO, &h_hid, 1);
-    ok &= xTaskCreatePinnedToCore(ledTask, "led", LED_STACK, nullptr, LED_PRIO, &h_led, 0);
-    ok &= xTaskCreatePinnedToCore(sysTask, "sys", SYS_STACK, nullptr, SYS_PRIO, nullptr, 1);
+    ok &= xTaskCreatePinnedToCore(keyTask, "KEY", KEY_STACK, nullptr, KEY_PRIO, nullptr, 0);
+    ok &= xTaskCreatePinnedToCore(joyTask, "JOY", JOY_STACK, nullptr, JOY_PRIO, &h_joy, 0);
+    ok &= xTaskCreatePinnedToCore(hidTask, "HID", HID_STACK, nullptr, HID_PRIO, &h_hid, 1);
+    ok &= xTaskCreatePinnedToCore(ledTask, "LED", LED_STACK, nullptr, LED_PRIO, &h_led, 0);
+    ok &= xTaskCreatePinnedToCore(sysTask, "SYS", SYS_STACK, nullptr, SYS_PRIO, nullptr, 1);
 
     if (ok != pdPASS) return false;
 
