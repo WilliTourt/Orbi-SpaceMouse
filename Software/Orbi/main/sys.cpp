@@ -469,16 +469,10 @@ void Sys::joyLoop() {
     uint32_t quiet_ticks = JOY_IDLE_TICKS_MS; // start as idle
     uint32_t loud_ticks  = 0;
 
-#if ORBI_DEBUGGING
-    // peak magnitudes since the last line, to tune the thresholds by eye
-    uint32_t next_peak_log_ms = now_ms() + 1000;
-    float peak_linear = 0.0f;
-    float peak_angular = 0.0f;
-#endif
-
     typedef tasks::JoystickEvent tskJoyEvent;
 
     for (;;) {
+        
         // sys asked for a recalibration
         if (ulTaskNotifyTake(pdTRUE, 0) > 0) {
             Message calib = {};
@@ -507,21 +501,6 @@ void Sys::joyLoop() {
         // anything above the rest noise counts as the user touching the stick,
         // the shake thresholds below are for waking, not for this
         if (above_idle) _last_motion_ms = now_ms();
-
-#if ORBI_DEBUGGING
-        const float worst_linear = fmaxf(fmaxf(abs_x, abs_y), abs_z);
-        const float worst_angular = fmaxf(fmaxf(abs_rx, abs_ry), abs_rz);
-        if (worst_linear > peak_linear) peak_linear = worst_linear;
-        if (worst_angular > peak_angular) peak_angular = worst_angular;
-        if ((int32_t)(now_ms() - next_peak_log_ms) >= 0) {
-            next_peak_log_ms = now_ms() + 1000;
-            SYS_I("joy peak: linear %.3f/%.3f angular %.3f/%.3f",
-                  peak_linear, JOYSTICK_ACTIVE_THRESHOLD_MM,
-                  peak_angular, JOYSTICK_ACTIVE_THRESHOLD_RAD);
-            peak_linear = 0.0f;
-            peak_angular = 0.0f;
-        }
-#endif
 
         bool active_now = active;
         if (active) {

@@ -17,7 +17,17 @@
 #include "sys.h"
 #include "tasks.h"
 
-// ORBI_DEBUGGING lives in config.h, it picks between the two app_main paths
+
+
+// TODOs:
+// PC Software
+// PC software <--> Device protocol
+// joystick recalibration -> PC software configure?
+// UserConfig _blob.cfg has many things to be writable by PC, and to be attached to who need it
+// ...
+
+
+
 #if ORBI_DEBUGGING
 static const char *TAG = "MAIN";
 
@@ -25,9 +35,12 @@ static const char *TAG = "MAIN";
 // 1 = keys    (Key1 = IO39, Key2 = IO11)
 // 2 = leds    (WS2812 x10 on IO45)
 // 3 = power   (AXP202 on bus B, read only)
-// 4 = full    (Sys state machine, same as production but keeps the log)
+// 4 = gamma   (rgb led strip gamma and wb calib)
+// 5 = full    (Sys state machine, same as production but keeps the log)
 #define ORBI_TEST 5
 #endif
+
+
 
 static inline uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 

@@ -146,11 +146,38 @@ void Led::reactEvent(SysEventEffect effect, uint32_t duration_ms) {
         }
     }
 
+    Effects &e = _effects;
+
+    // nothing playing, start right away
+    if (e.event_duration_ms == 0) {
+        _startEvent(effect, duration_ms, nowMs());
+        return;
+    }
+
+    // something is playing, hold it back so the running animation is not cut.
+    // a second request replaces the held one, older feedback is stale anyway
+    LED_LOG("event %s queued, %s still playing",
+            event_name(effect), event_name(e.event_effect));
+
+    e.event_next              = effect;
+    e.event_next_duration_ms  = duration_ms;
+    e.event_next_pending      = true;
+}
+
+void Led::_startEvent(SysEventEffect effect, uint32_t duration_ms, uint32_t now_ms) {
     LED_LOG("event: %s for %lums", event_name(effect), (unsigned long)duration_ms);
 
     _effects.event_effect      = effect;
-    _effects.event_started_ms  = nowMs();
+    _effects.event_started_ms  = now_ms;
     _effects.event_duration_ms = duration_ms;
+}
+
+void Led::_startNextQueuedEvent(uint32_t now_ms) {
+    Effects &e = _effects;
+    if (!e.event_next_pending) return;
+
+    e.event_next_pending = false;
+    _startEvent(e.event_next, e.event_next_duration_ms, now_ms);
 }
 
 void Led::setKeyFlash(bool enabled, uint8_t key_mask, uint32_t color_rgb, uint16_t duration_ms) {
@@ -216,8 +243,11 @@ void Led::update() {
         }
     }
 
-    // a one shot reaction wins over everything else and never dims
-    if (e.event_duration_ms != 0 && (now - e.event_started_ms) >= e.event_duration_ms) e.event_duration_ms = 0;
+    if (e.event_duration_ms != 0 && (now - e.event_started_ms) >= e.event_duration_ms) {
+        e.event_duration_ms = 0;
+        _startNextQueuedEvent(now);
+    }
+
     if (e.event_duration_ms != 0) {
         _frame_scale = 1.0f;
         _renderEventEffect(e.event_effect, now - e.event_started_ms);
@@ -553,14 +583,20 @@ void Led::_overlayKeyFlash(uint32_t now_ms) {
         if (elapsed >= flash.length_ms) { flash.length_ms = 0; continue; }
 
         // 1 at the moment of the press, 0 when it ends
-        const float strength = 1.0f - (float)elapsed / (float)flash.length_ms;
+        const float fade = 1.0f - (float)elapsed / (float)flash.length_ms;
 
         // blend the flash color over the background
         // side 0 is the right half, side 1 the left
         const uint8_t first_index = (side == 0) ? 0 : half_count;
-        const uint8_t last_index  = (side == 0) ? half_count : _led_count;
 
-        for (uint8_t index = first_index; index < last_index; index++) {
+        // the led right under the key sits in the middle of its half
+        const uint8_t key_index = first_index + 2;
+        for (uint8_t index = first_index; index < first_index + 5; index++) {
+            const uint8_t dist = (index > key_index) ? (index - key_index) : (key_index - index);
+            if (dist > 2) continue;
+
+            const float strength = KEY_FLASH_STRENGTH[dist] * fade;
+
             uint8_t r = 0, g = 0, b = 0;
             if (!_strip->getColor(index, r, g, b)) continue;
 

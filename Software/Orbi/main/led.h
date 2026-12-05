@@ -82,6 +82,11 @@ class Led {
             uint32_t        event_duration_ms = 0;
             SysEventEffect  event_effect = SysEventEffect::PairDone;
 
+            // the event effect buffer that arrived while another one was playing
+            SysEventEffect event_next = SysEventEffect::Boot; // unused until set pending
+            uint32_t       event_next_duration_ms = 0;
+            bool           event_next_pending = false;
+
             // caculated and scaled from joystick rx and ry
             float tilt_x = 0.0f;
             float tilt_y = 0.0f;
@@ -162,6 +167,8 @@ class Led {
         // f(x) = 3x^2 - 2x^3 smoothstep
         static inline float _smoothStep(float low, float high, float value);
 
+        void _startEvent(SysEventEffect effect, uint32_t duration_ms, uint32_t now_ms);
+        void _startNextQueuedEvent(uint32_t now_ms);
         void _applyPendingStatus(uint32_t now_ms);
         void _renderStatusEffect(uint32_t elapsed_ms);
         void _renderEventEffect(SysEventEffect effect, uint32_t elapsed_ms);
@@ -182,6 +189,9 @@ class Led {
 
         static constexpr uint8_t EVENT_EFFECT_PAIRDONE[3]     = {   0, 180,  40 };
         static constexpr uint8_t EVENT_EFFECT_PAIRFAIL[3]     = { 220,   0,   0 };
+
+        // key flash strength on the led under the key, then one and two steps away from it
+        static constexpr float   KEY_FLASH_STRENGTH[]         = { 1.00f, 0.70f, 0.50f };
 
         // system effect brightness control
 
