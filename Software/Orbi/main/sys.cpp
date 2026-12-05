@@ -68,7 +68,7 @@ bool Sys::start() {
         uc.led_joystick_effect <= (uint8_t)Led::UserEffect::Joystick::TiltFollowRainbow
             ? uc.led_joystick_effect : 0) });
     _led.setKeyFlash(uc.led_key_enabled, uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
-    _led.reactEvent(Led::SysEventEffect::Boot, 1200);
+    _led.reactEvent(Led::SysEventEffect::Boot);
 
     // 3. power, so the rails and charging are known good
     if (!_pwr.begin(CFG_PIN_AXP_IRQ)) {
@@ -133,7 +133,7 @@ bool Sys::start() {
         _enterState(State::Fault);
         return false;
     }
-    SYS_I("boot done, %d state", (int)_state);
+    SYS_I("boot done, state %s", state_name(_state));
     return true;
 }
 
@@ -227,6 +227,14 @@ void Sys::sysLoop() {
                                 if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
                                 if (_state != State::Running) _enterState(State::Running);
                             }
+                            break;
+
+                        case tasks::HidEvent::Encrypted:
+                            SYS_I("host encrypted");
+                            // a pairing window finishes in the slow loop below
+                            if (_state == State::Pairing) break;
+                            if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
+                            if (_state != State::Running) _enterState(State::Running);
                             break;
 
                         case tasks::HidEvent::Disconnected:
@@ -395,7 +403,8 @@ void Sys::sysLoop() {
 
         const Led::SysStatusEffect effect =
             _pickLedEffect(_state, _pwr.getPercent(), _pwr.isUsbIn(),
-                          _joy_active || (now_ms() - _last_activity_ms) < LED_CHARGING_IDLE_MS);
+                          _joy_active || (now_ms() - _last_motion_ms) < LED_CHARGING_IDLE_MS ||
+                          (now_ms() - _last_activity_ms) < LED_CHARGING_IDLE_MS);
         if (effect != _last_led_effect) {
             _last_led_effect = effect;
             xQueueOverwrite(_led_syseff_queue, &effect);
@@ -460,6 +469,13 @@ void Sys::joyLoop() {
     uint32_t quiet_ticks = JOY_IDLE_TICKS_MS; // start as idle
     uint32_t loud_ticks  = 0;
 
+#if ORBI_DEBUGGING
+    // peak magnitudes since the last line, to tune the thresholds by eye
+    uint32_t next_peak_log_ms = now_ms() + 1000;
+    float peak_linear = 0.0f;
+    float peak_angular = 0.0f;
+#endif
+
     typedef tasks::JoystickEvent tskJoyEvent;
 
     for (;;) {
@@ -488,6 +504,24 @@ void Sys::joyLoop() {
         const bool above_idle   = (abs_x > JOYSTICK_IDLE_THRESHOLD_MM || abs_y > JOYSTICK_IDLE_THRESHOLD_MM ||
                                    abs_z > JOYSTICK_IDLE_THRESHOLD_MM || abs_rx > JOYSTICK_IDLE_THRESHOLD_RAD ||
                                    abs_ry > JOYSTICK_IDLE_THRESHOLD_RAD || abs_rz > JOYSTICK_IDLE_THRESHOLD_RAD);
+        // anything above the rest noise counts as the user touching the stick,
+        // the shake thresholds below are for waking, not for this
+        if (above_idle) _last_motion_ms = now_ms();
+
+#if ORBI_DEBUGGING
+        const float worst_linear = fmaxf(fmaxf(abs_x, abs_y), abs_z);
+        const float worst_angular = fmaxf(fmaxf(abs_rx, abs_ry), abs_rz);
+        if (worst_linear > peak_linear) peak_linear = worst_linear;
+        if (worst_angular > peak_angular) peak_angular = worst_angular;
+        if ((int32_t)(now_ms() - next_peak_log_ms) >= 0) {
+            next_peak_log_ms = now_ms() + 1000;
+            SYS_I("joy peak: linear %.3f/%.3f angular %.3f/%.3f",
+                  peak_linear, JOYSTICK_ACTIVE_THRESHOLD_MM,
+                  peak_angular, JOYSTICK_ACTIVE_THRESHOLD_RAD);
+            peak_linear = 0.0f;
+            peak_angular = 0.0f;
+        }
+#endif
 
         bool active_now = active;
         if (active) {
@@ -540,8 +574,8 @@ void Sys::ledLoop() {
             if (notif_bits & LED_BIT_KEY1_PRESS) _led.reactKey(Led::KeyEvent::ShortR);
             if (notif_bits & LED_BIT_KEY2_PRESS) _led.reactKey(Led::KeyEvent::ShortL);
 
-            if (notif_bits & LED_BIT_PAIR_DONE) _led.reactEvent(Led::SysEventEffect::PairDone, 600);
-            if (notif_bits & LED_BIT_PAIR_FAIL) _led.reactEvent(Led::SysEventEffect::PairFail, 600);
+            if (notif_bits & LED_BIT_PAIR_DONE) _led.reactEvent(Led::SysEventEffect::PairDone);
+            if (notif_bits & LED_BIT_PAIR_FAIL) _led.reactEvent(Led::SysEventEffect::PairFail);
 
         }
 
@@ -604,6 +638,18 @@ void Sys::hidLoop() {
             msg.event.hid = connected ? tasks::HidEvent::Connected
                                       : tasks::HidEvent::Disconnected;
             post(msg);
+        }
+
+        // encryption finishes after the link is up, that is when a host is usable
+        const bool encrypted = _hid.isEncrypted();
+        if (encrypted != _hid_encrypted) {
+            _hid_encrypted = encrypted;
+            if (encrypted) {
+                Message msg = {};
+                msg.src = Message::Source::Hid;
+                msg.event.hid = tasks::HidEvent::Encrypted;
+                post(msg);
+            }
         }
 
         // latest pose, never block! when nothing new arrives send the last one

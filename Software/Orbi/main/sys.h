@@ -101,6 +101,8 @@ class Sys {
         uint8_t  _last_bat_percent = 0xFF;
         bool     _last_usb         = false;
         bool     _hid_connected    = false;
+        bool     _hid_encrypted    = false;
+        uint32_t _last_motion_ms   = 0; // any pose above the idle threshold
         uint32_t _last_activity_ms = 0; // last user activity timestamp
         uint32_t _pairing_deadline_ms = 0;
         uint32_t _unencrypted_timestamp_ms = 0; // link up but never encrypted

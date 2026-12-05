@@ -55,15 +55,21 @@ class Led {
             };
 
             SysStatusEffect status_effect = SysStatusEffect::Off;
+            // a status change fades the old effect out, then the new one in
+            SysStatusEffect pending_status = SysStatusEffect::Off;
+            uint32_t        status_transition_started_ms = 0;
+            bool            status_transition_active = false;
             UserEffect user_effect = UserEffect{};
 
             uint32_t status_started_ms = 0;
             uint32_t user_started_ms = 0;
 
-            // key reaction in progress, key_flash_duration_ms == 0 means there is none
-            uint32_t key_flash_started_ms = 0;
-            uint32_t key_flash_duration_ms = 0;
-            KeyEvent key_flash_event = KeyEvent::None;
+            // one flash per key, each keyeffect independently flash
+            // [0] is the right key, [1] the left one, length 0 means idle
+            struct KeyFlashState {
+                uint32_t started_ms;
+                uint32_t length_ms;
+            } key_flash[2] = { { 0, 0 }, { 0, 0 } };
 
             // key flash settings, come from user config
             bool      key_flash_enabled  = true;
@@ -109,7 +115,8 @@ class Led {
         // which keys flash, in which colour, for how long
         void setKeyFlash(bool enabled, uint8_t key_mask, uint32_t color_rgb, uint16_t duration_ms);
         // one shot system reaction
-        void reactEvent(SysEventEffect effect, uint32_t duration_ms);
+        // a length of 0 uses the default of that effect
+        void reactEvent(SysEventEffect effect, uint32_t duration_ms = 0);
 
         // drives all animation, call at a steady 20 to 30 ms
         void update();
@@ -152,10 +159,14 @@ class Led {
         static inline bool  _blinkIntervals(const BlinkInterval *intervals, size_t count, uint32_t elapsed_ms);
         static inline uint8_t _scale8(uint8_t original, float multiplier);
 
+        // f(x) = 3x^2 - 2x^3 smoothstep
+        static inline float _smoothStep(float low, float high, float value);
+
+        void _applyPendingStatus(uint32_t now_ms);
         void _renderStatusEffect(uint32_t elapsed_ms);
         void _renderEventEffect(SysEventEffect effect, uint32_t elapsed_ms);
         void _renderJoystickEffect(uint32_t elapsed_ms);
-        void _renderKeyFlash(uint32_t elapsed_ms);
+        void _overlayKeyFlash(uint32_t now_ms);
 
         // NOTE: an RGB led PWM = basic brightness * _lut[effect brightness * effect color] * white balance
         // which _lut is a sRGB to linear val converter, 
@@ -173,9 +184,19 @@ class Led {
         static constexpr uint8_t EVENT_EFFECT_PAIRFAIL[3]     = { 220,   0,   0 };
 
         // system effect brightness control
-        static constexpr uint32_t STATUS_EFFECT_BOOT_SWEEP_MS    = 1200;
-        static constexpr uint8_t  STATUS_EFFECT_BOOT_SWEEP_VALUE = 200;
-        static constexpr uint32_t STATUS_EFFECT_BOOT_HUE_STEP_MS = 3;   // one hue step per this many ms
+
+        // boot animation
+        // fade the old status effect out, then the new one in (like a breath)
+        static constexpr uint32_t STATUS_EFFECT_TRANSITION_MS        = 300;
+
+        static constexpr uint32_t STATUS_EFFECT_BOOT_ANIMATION_MS    = 4000;
+        static constexpr float    STATUS_EFFECT_BOOT_TURNS           = 2.5f;
+        static constexpr float    STATUS_EFFECT_BOOT_ACCENT_SPAN_DEG = 140.0f;
+        static constexpr float    STATUS_EFFECT_BOOT_EDGE_SOFT_DEG   = 75.0f; // gradient bandwidth
+        static constexpr float    STATUS_EFFECT_BOOT_RISE_END_RATIO   = 0.45f;
+        static constexpr float    STATUS_EFFECT_BOOT_FALL_START_RATIO = 0.80f;
+        static constexpr uint8_t  STATUS_EFFECT_BOOT_BASE_COLOR[3]   = {  26, 185, 171 };
+        static constexpr uint8_t  STATUS_EFFECT_BOOT_ACCENT_COLOR[3] = { 195, 181, 255 };
 
         static constexpr BreathEffectSpec STATUS_EFFECT_IDLE_BREATH = { 0.05f, 0.17f, 3200 };
         static constexpr BlinkEffectSpec  STATUS_EFFECT_CALIBRATING_BLINK = { 300, 600 };
@@ -207,6 +228,9 @@ class Led {
         static constexpr uint32_t USER_EFFECT_RAINBOW_SPIN_MS_PER_STEP = 8;  // one hue step per this many ms
 
         static constexpr float    USER_EFFECT_TILT_HUE_PER_RADIAN     = 40.6f; // 255 / (2 * pi)
+
+        // multiplies every pixel, used by the status transition
+        float _frame_scale = 1.0f;
 
         WS2812      *_strip = nullptr;
         uint16_t    _led_count = 0;

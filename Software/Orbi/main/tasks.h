@@ -42,7 +42,7 @@ enum class JoystickEvent : uint8_t {
 
 enum class HidEvent : uint8_t {
     None,
-    Connected, Disconnected,
+    Connected, Disconnected, Encrypted,
     TransChangedToUSB, TransChangedToBLE
 };
 

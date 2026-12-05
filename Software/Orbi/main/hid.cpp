@@ -215,6 +215,7 @@ void HID::disconnect() {
 }
 
 void HID::beginPairing() {
+    ESP_LOGI(TAG, "pairing window open");
     _pairing_window = true;
 
     _connected          = false;
@@ -228,6 +229,7 @@ void HID::beginPairing() {
 }
 
 void HID::endPairing() {
+    ESP_LOGI(TAG, "pairing window closed");
     _pairing_window = false;
 }
 

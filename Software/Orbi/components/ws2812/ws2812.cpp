@@ -66,6 +66,15 @@ void WS2812::setColor(uint8_t r, uint8_t g, uint8_t b) {
     }
 }
 
+bool WS2812::getColor(uint16_t index, uint8_t &r, uint8_t &g, uint8_t &b) {
+    if (!_strip || index >= _num_leds) return false;
+
+    r = _color[index][0];
+    g = _color[index][1];
+    b = _color[index][2];
+    return true;
+}
+
 // void WS2812::setBrightness(uint16_t index, uint8_t percent) {}
 
 void WS2812::setBasicBrightness(uint8_t percent) {

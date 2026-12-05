@@ -11,6 +11,7 @@ class WS2812 {
         bool begin();
         void setColor(uint16_t index, uint8_t r, uint8_t g, uint8_t b);
         void setColor(uint8_t r, uint8_t g, uint8_t b);
+        bool getColor(uint16_t index, uint8_t &r, uint8_t &g, uint8_t &b); // read back can be used for overlay blending
         // void setBrightness(uint16_t index, uint8_t percent);
         void setBasicBrightness(uint8_t percent);
 

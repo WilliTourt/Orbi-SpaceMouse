@@ -107,16 +107,14 @@ void Led::setWhiteBalance(uint8_t r, uint8_t g, uint8_t b) {
 
 void Led::setStatusEffect(SysStatusEffect effect) {
     Effects &e = _effects;
-    if (e.status_effect == effect) return;
 
-    LED_LOG("status: %s -> %s", status_name(e.status_effect), status_name(effect));
-    e.status_effect = effect;
-    e.status_started_ms = nowMs();
+    // nothing to do, or the same change is already on its way
+    if (e.pending_status == effect) return;
 
-    if (effect == SysStatusEffect::ReadyUsrEffect) {
-        e.user_started_ms = e.status_started_ms;   // animation starts at its first frame
-        e.key_flash_duration_ms = 0;
-    }
+    LED_LOG("status: %s -> %s", status_name(e.pending_status), status_name(effect));
+    e.pending_status = effect;
+    e.status_transition_started_ms = nowMs();
+    e.status_transition_active = true;
 }
 
 void Led::setUserEffect(const UserEffect &user_effect) {
@@ -140,6 +138,14 @@ void Led::reactTilt(float x, float y) {
 }
 
 void Led::reactEvent(SysEventEffect effect, uint32_t duration_ms) {
+    if (duration_ms == 0) {
+        switch (effect) {
+            case SysEventEffect::Boot: duration_ms = STATUS_EFFECT_BOOT_ANIMATION_MS; break;
+            case SysEventEffect::PairDone:
+            case SysEventEffect::PairFail: duration_ms = 600; break;
+        }
+    }
+
     LED_LOG("event: %s for %lums", event_name(effect), (unsigned long)duration_ms);
 
     _effects.event_effect      = effect;
@@ -161,27 +167,30 @@ void Led::reactKey(KeyEvent event) {
     Effects &e = _effects;
     if (!e.key_flash_enabled) return;
 
+    // side 0 is the right key, side 1 the left one
+    uint8_t side = 0;
     switch (event) {
-        case KeyEvent::ShortL:
         case KeyEvent::ShortR:
-        case KeyEvent::DoubleL:
         case KeyEvent::DoubleR:
-        case KeyEvent::LongL:
         case KeyEvent::LongR:
-            e.key_flash_duration_ms = e.key_flash_configured_ms;
+            side = 0;
+            break;
+        case KeyEvent::ShortL:
+        case KeyEvent::DoubleL:
+        case KeyEvent::LongL:
+            side = 1;
             break;
         default: return;
     }
 
-    // the mask decides which keys are allowed to flash
-    const bool is_left_key = (event == KeyEvent::ShortL || event == KeyEvent::LongL || event == KeyEvent::DoubleL);
-    if ((is_left_key && !(e.key_flash_mask & 0x01)) ||
-        (!is_left_key && !(e.key_flash_mask & 0x02))) return;
+    // the mask decides which keys are allowed to flash, bit0 left, bit1 right
+    if (!(e.key_flash_mask & (side == 0 ? 0x02 : 0x01))) return;
 
-    LED_LOG("key reaction: %s for %lums", key_name(event), (unsigned long)e.key_flash_duration_ms);
+    LED_LOG("key reaction: %s for %lums", key_name(event), (unsigned long)e.key_flash_configured_ms);
 
-    e.key_flash_event = event;
-    e.key_flash_started_ms = nowMs();
+    // only this side restarts, the other one keeps its own progress
+    e.key_flash[side].started_ms = nowMs();
+    e.key_flash[side].length_ms  = e.key_flash_configured_ms;
 }
 
 void Led::update() {
@@ -190,22 +199,60 @@ void Led::update() {
     Effects &e = _effects;
     const uint32_t now = nowMs();
 
-    // a one shot reaction wins over everything else
+    // status change fades the old effect, then brightens the new one
+    _frame_scale = 1.0f;
+    if (e.status_transition_active) {
+        const uint32_t half_ms = STATUS_EFFECT_TRANSITION_MS / 2;
+        const uint32_t elapsed = now - e.status_transition_started_ms;
+
+        if (elapsed < half_ms) {
+            _frame_scale = 1.0f - (float)elapsed / (float)half_ms;
+        } else if (elapsed < STATUS_EFFECT_TRANSITION_MS) {
+            _applyPendingStatus(now);
+            _frame_scale = (float)(elapsed - half_ms) / (float)half_ms;
+        } else {
+            _applyPendingStatus(now);
+            e.status_transition_active = false;
+        }
+    }
+
+    // a one shot reaction wins over everything else and never dims
     if (e.event_duration_ms != 0 && (now - e.event_started_ms) >= e.event_duration_ms) e.event_duration_ms = 0;
     if (e.event_duration_ms != 0) {
+        _frame_scale = 1.0f;
         _renderEventEffect(e.event_effect, now - e.event_started_ms);
     } else if (e.status_effect != SysStatusEffect::ReadyUsrEffect) {
         _renderStatusEffect(now - e.status_started_ms);
     } else {
-        if (e.key_flash_duration_ms != 0 && (now - e.key_flash_started_ms) >= e.key_flash_duration_ms) e.key_flash_duration_ms = 0;
-        if (e.key_flash_duration_ms != 0) _renderKeyFlash(now - e.key_flash_started_ms);
-        else                   _renderJoystickEffect(now - e.user_started_ms);
+        // the joystick effect is the background, the key flashes on the top of it
+        _renderJoystickEffect(now - e.user_started_ms);
+        _overlayKeyFlash(now);
     }
     _strip->refresh();
 }
 
+void Led::_applyPendingStatus(uint32_t now_ms) {
+    Effects &e = _effects;
+    if (e.status_effect == e.pending_status) return;
+
+    e.status_effect = e.pending_status;
+    e.status_started_ms = now_ms;
+
+    if (e.status_effect == SysStatusEffect::ReadyUsrEffect) {
+        e.user_started_ms = now_ms;                // the animation starts at its first frame
+        e.key_flash[0].length_ms = 0;
+        e.key_flash[1].length_ms = 0;
+    }
+}
+
 void Led::_fill(uint8_t index, uint8_t r, uint8_t g, uint8_t b) {
-    if (index < _led_count) _strip->setColor(index, r, g, b);
+    if (index >= _led_count) return;
+
+    if (_frame_scale >= 1.0f) {
+        _strip->setColor(index, r, g, b);
+    } else {
+        _strip->setColor(index, _scale8(r, _frame_scale), _scale8(g, _frame_scale), _scale8(b, _frame_scale));
+    }
 }
 
 void Led::_fillAll(uint8_t r, uint8_t g, uint8_t b) {
@@ -237,9 +284,18 @@ void Led::_hsvToRgb(uint8_t h, uint8_t s, uint8_t v, uint8_t &r, uint8_t &g, uin
     }
 }
 
+inline float Led::_smoothStep(float low, float high, float value) {
+    if (high <= low) return value >= high ? 1.0f : 0.0f;
+
+    float normalized = (value - low) / (high - low);
+    if (normalized < 0.0f) normalized = 0.0f;
+    if (normalized > 1.0f) normalized = 1.0f;
+    return normalized * normalized * (3.0f - 2.0f * normalized);
+}
+
 inline float Led::_breathLevel(const BreathEffectSpec &spec, uint32_t elapsed_ms) {
-    const float progress = (float)(elapsed_ms % spec.period_ms) / (float)spec.period_ms;
-    const float curve = 0.5f - 0.5f * cosf(progress * 2 * M_PI);  // 0 ... 1 ... 0
+    const float effect_progress = (float)(elapsed_ms % spec.period_ms) / (float)spec.period_ms;
+    const float curve = 0.5f - 0.5f * cosf(effect_progress * 2 * M_PI);  // 0 ... 1 ... 0
     return spec.min_brightness +
            (spec.max_brightness - spec.min_brightness) * curve;
 }
@@ -268,18 +324,49 @@ inline uint8_t Led::_scale8(uint8_t original, float multiplier) {
 
 void Led::_renderEventEffect(SysEventEffect effect, uint32_t elapsed_ms) {
     switch (effect) {
-        case SysEventEffect::Boot: { // TODO
-            // one rainbow sweep that fades out, drawn as an event so a state
-            // change during startup cannot cut it short
-            if (elapsed_ms >= STATUS_EFFECT_BOOT_SWEEP_MS) { _fillAll(0, 0, 0); return; }
+        case SysEventEffect::Boot: {
+            // a two-color ring spins, and brightness goes 0 - 100 - 0 smoothly
+            // colors: base and accent, accent is a segment of the ring, the rest is base
 
-            const float brightness = 1.0f - (float)elapsed_ms / STATUS_EFFECT_BOOT_SWEEP_MS;
-            for (uint16_t i = 0; i < _led_count; i++) {
-                const uint8_t hue = (uint8_t)((uint32_t)i * 255 / _led_count +
-                                              elapsed_ms / STATUS_EFFECT_BOOT_HUE_STEP_MS);
-                uint8_t r, g, b;
-                _hsvToRgb(hue, 255, _scale8(STATUS_EFFECT_BOOT_SWEEP_VALUE, brightness), r, g, b);
-                _fill(i, r, g, b);
+            const uint32_t duration_ms = _effects.event_duration_ms;
+            if (elapsed_ms >= duration_ms) { _fillAll(0, 0, 0); return; }
+
+            const float anim_progress = (float)elapsed_ms / (float)duration_ms;
+
+            // slow rise from "0 at anim_progress 0.0" to RISE_END_RATIO, 
+            // then a "brightness 1 plateau" from RISE_END_RATIO to FALL_START_RATIO,
+            // then a slow fall from "FALL_START_RATIO at 1" to "0 at anim_progress 1.0"
+            const float brightness =
+                _smoothStep(0.0f, STATUS_EFFECT_BOOT_RISE_END_RATIO, anim_progress) *
+                (1.0f - _smoothStep(STATUS_EFFECT_BOOT_FALL_START_RATIO, 1.0f, anim_progress));
+
+            const float rotation = anim_progress * STATUS_EFFECT_BOOT_TURNS * 360.0f; // linear rot
+            const float half_span = STATUS_EFFECT_BOOT_ACCENT_SPAN_DEG * 0.5f;
+
+            for (uint16_t index = 0; index < _led_count; index++) {
+                // calc each led's color and brightness based on
+
+                const float led_angle = 360.0f * (float)index / (float)_led_count;
+
+                float delta = fmodf(led_angle - rotation, 360.0f);
+                if (delta > 180.0f) delta -= 360.0f;
+                if (delta < -180.0f) delta += 360.0f;
+
+                const float accent_blend = _smoothStep(0.0f, 1.0f,
+                    (half_span + STATUS_EFFECT_BOOT_EDGE_SOFT_DEG * 0.5f - fabsf(delta)) /
+                    STATUS_EFFECT_BOOT_EDGE_SOFT_DEG); // accent color percentage with smoothy transition
+
+                const float red   = STATUS_EFFECT_BOOT_BASE_COLOR[0] +
+                                    (STATUS_EFFECT_BOOT_ACCENT_COLOR[0] - STATUS_EFFECT_BOOT_BASE_COLOR[0]) * accent_blend;
+                const float green = STATUS_EFFECT_BOOT_BASE_COLOR[1] +
+                                    (STATUS_EFFECT_BOOT_ACCENT_COLOR[1] - STATUS_EFFECT_BOOT_BASE_COLOR[1]) * accent_blend;
+                const float blue  = STATUS_EFFECT_BOOT_BASE_COLOR[2] +
+                                    (STATUS_EFFECT_BOOT_ACCENT_COLOR[2] - STATUS_EFFECT_BOOT_BASE_COLOR[2]) * accent_blend;
+
+                _fill(index,
+                      _scale8((uint8_t)(red + 0.5f), brightness),
+                      _scale8((uint8_t)(green + 0.5f), brightness),
+                      _scale8((uint8_t)(blue + 0.5f), brightness));
             }
             return;
         }
@@ -452,27 +539,37 @@ void Led::_renderJoystickEffect(uint32_t t) {
     }
 }
 
-void Led::_renderKeyFlash(uint32_t elapsed) {
-    const Effects &e = _effects;
-    if (e.key_flash_duration_ms == 0) return;
+void Led::_overlayKeyFlash(uint32_t now_ms) {
+    Effects &e = _effects;
 
-    // fade out over the reaction time
-    const float brightness = 1.0f - (float)elapsed / (float)e.key_flash_duration_ms;
-
-    // the ring has 10 leds on a 12 hour dial, 12 and 6 o'clock are empty:
-    // index 0..4 sits at 1..5 o'clock (right), index 5..9 at 7..11 (left)
-    const bool is_left_key = (e.key_flash_event == KeyEvent::ShortL || e.key_flash_event == KeyEvent::LongL ||
-                       e.key_flash_event == KeyEvent::DoubleL);
-
+    // led index 0 to 4 for right, 5 to 9 for left
     const uint16_t half_count = _led_count / 2;
-    const uint16_t first_index = is_left_key ? half_count : 0;
-    const uint16_t last_index = is_left_key ? _led_count : half_count;
 
-    const uint8_t r = _scale8(e.key_flash_color[0], brightness);
-    const uint8_t g = _scale8(e.key_flash_color[1], brightness);
-    const uint8_t b = _scale8(e.key_flash_color[2], brightness);
+    for (uint8_t side = 0; side < 2; side++) {
+        Effects::KeyFlashState &flash = e.key_flash[side];
+        if (flash.length_ms == 0) continue;
 
-    for (uint16_t i = first_index; i < last_index; i++) _fill(i, r, g, b);
+        const uint32_t elapsed = now_ms - flash.started_ms;
+        if (elapsed >= flash.length_ms) { flash.length_ms = 0; continue; }
+
+        // 1 at the moment of the press, 0 when it ends
+        const float strength = 1.0f - (float)elapsed / (float)flash.length_ms;
+
+        // blend the flash color over the background
+        // side 0 is the right half, side 1 the left
+        const uint8_t first_index = (side == 0) ? 0 : half_count;
+        const uint8_t last_index  = (side == 0) ? half_count : _led_count;
+
+        for (uint8_t index = first_index; index < last_index; index++) {
+            uint8_t r = 0, g = 0, b = 0;
+            if (!_strip->getColor(index, r, g, b)) continue;
+
+            _fill(index,
+                  (uint8_t)(r + (e.key_flash_color[0] - r) * strength),
+                  (uint8_t)(g + (e.key_flash_color[1] - g) * strength),
+                  (uint8_t)(b + (e.key_flash_color[2] - b) * strength));
+        }
+    }
 }
 
 /*******************************************************************************/
