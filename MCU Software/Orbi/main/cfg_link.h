@@ -5,7 +5,12 @@
 //             ESP32 -> PC command &
 //             ESP32 -> PC status messages
 
+#include <cstdint>
+#include <cstddef>
+
 #include "config.h"
+
+struct ble_gatt_access_ctxt;
 
 /*** Note ************************************************************************************************************************
  * 
@@ -53,7 +58,7 @@ class CFGLink {
             Recalibrate  = 0x04, // joystick must be at rest
             OpenPairing  = 0x05, // followed by u16 seconds
             ClearBonds   = 0x06, // forget every paired host
-            Reboot       = 0x07,
+            Reboot       = 0x07
         };
 
         enum class CmdResp : uint8_t {
@@ -64,7 +69,18 @@ class CFGLink {
             BadVersion    = 0x04,
             Busy          = 0x05,
             NotEncrypted  = 0x06,
-            BadState      = 0x07,
+            BadState      = 0x07
+        };
+
+        // Which characteristic the callback is about.
+        // NimBLE access callback "ble_gatt_access_fn" uses the fucxing "void *arg" per characteristic
+        // so use arg as a unsigned int (CharaID). bad...
+        enum class CharaID : uintptr_t {
+            Cfg = 0,
+            CfgWrite,
+            Cmd,
+            CmdResp,
+            Status
         };
 
         static CFGLink& instance();
@@ -84,8 +100,6 @@ class CFGLink {
         static constexpr uint16_t BLOB_PROTOCOL_V = 1; // format version of the blob
         static constexpr uint16_t CHUNK_PREFIX    = 2; // every chunk starts with a uint16 offset
         static constexpr uint16_t STATUS_LEN      = 16;
-
-        // FW_MAJOR / FW_MINOR / FW_PATCH come from config.h, next to ORBI_VERSION
 
         struct TransBlob {
             /* 4 */   uint32_t magic;

@@ -18,28 +18,6 @@ static const char *TAG = "CFG LINK";
 
 /*** UUIDs ********************************************************************/
 
-// 4F524249-4346-4701-8000-00000000000N, N is the characteristic index
-#define CFG_UUID(n) BLE_UUID128_INIT(0x##n, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, \
-                                     0x01, 0x47, 0x46, 0x43, 0x49, 0x42, 0x52, 0x4F)
-
-static const ble_uuid128_t UUID_SERVICE   = CFG_UUID(01);
-
-static const ble_uuid128_t UUID_CFG       = CFG_UUID(02);
-static const ble_uuid128_t UUID_CFG_WRITE = CFG_UUID(03);
-static const ble_uuid128_t UUID_CMD       = CFG_UUID(04);
-static const ble_uuid128_t UUID_CMD_RESP  = CFG_UUID(05);
-static const ble_uuid128_t UUID_STATUS    = CFG_UUID(06);
-
-/*** Which characteristic a callback belongs to *******************************/
-
-enum ChrId : uintptr_t {
-    CHR_CFG = 0,
-    CHR_CFG_WRITE,
-    CHR_CMD,
-    CHR_CMD_RESP,
-    CHR_STATUS,
-};
-
 /*** Helpers ******************************************************************/
 
 // CRC-16/CCITT-FALSE
@@ -68,13 +46,28 @@ CFGLink& CFGLink::instance() {
     return link;
 }
 
+/*** Service and characteristic definitions ***********************************/
+
+// 4F524249-4346-4701-8000-00000000000N, N is the characteristic index
+#define CFG_UUID(n) BLE_UUID128_INIT(0x##n, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, \
+                                     0x01, 0x47, 0x46, 0x43, 0x49, 0x42, 0x52, 0x4F)
+
+static const ble_uuid128_t UUID_SERVICE   = CFG_UUID(01);
+static const ble_uuid128_t UUID_CFG       = CFG_UUID(02);
+static const ble_uuid128_t UUID_CFG_WRITE = CFG_UUID(03);
+static const ble_uuid128_t UUID_CMD       = CFG_UUID(04);
+static const ble_uuid128_t UUID_CMD_RESP  = CFG_UUID(05);
+static const ble_uuid128_t UUID_STATUS    = CFG_UUID(06);
+
 /*** GATT table ***************************************************************/
 
+// .arg is the only place the callback learns which characteristic was hit, see
+// the note on CFGLink::CharaID in the header
 static const struct ble_gatt_chr_def CFG_CHRS[] = {
     {
         .uuid         = &UUID_CFG.u,
         .access_cb    = CFGLink::accessCallback,
-        .arg          = (void *)CHR_CFG,
+        .arg          = (void *)CFGLink::CharaID::Cfg,
         .descriptors  = nullptr,
         .flags        = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ_ENC,
         .min_key_size = 0,
@@ -84,7 +77,7 @@ static const struct ble_gatt_chr_def CFG_CHRS[] = {
     {
         .uuid         = &UUID_CFG_WRITE.u,
         .access_cb    = CFGLink::accessCallback,
-        .arg          = (void *)CHR_CFG_WRITE,
+        .arg          = (void *)CFGLink::CharaID::CfgWrite,
         .descriptors  = nullptr,
         .flags        = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
         .min_key_size = 0,
@@ -94,7 +87,7 @@ static const struct ble_gatt_chr_def CFG_CHRS[] = {
     {
         .uuid         = &UUID_CMD.u,
         .access_cb    = CFGLink::accessCallback,
-        .arg          = (void *)CHR_CMD,
+        .arg          = (void *)CFGLink::CharaID::Cmd,
         .descriptors  = nullptr,
         .flags        = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
         .min_key_size = 0,
@@ -104,7 +97,7 @@ static const struct ble_gatt_chr_def CFG_CHRS[] = {
     {
         .uuid         = &UUID_CMD_RESP.u,
         .access_cb    = CFGLink::accessCallback,
-        .arg          = (void *)CHR_CMD_RESP,
+        .arg          = (void *)CFGLink::CharaID::CmdResp,
         .descriptors  = nullptr,
         .flags        = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ_ENC,
         .min_key_size = 0,
@@ -114,14 +107,14 @@ static const struct ble_gatt_chr_def CFG_CHRS[] = {
     {
         .uuid         = &UUID_STATUS.u,
         .access_cb    = CFGLink::accessCallback,
-        .arg          = (void *)CHR_STATUS,
+        .arg          = (void *)CFGLink::CharaID::Status,
         .descriptors  = nullptr,
         .flags        = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ_ENC,
         .min_key_size = 0,
         .val_handle   = nullptr,
         .cpfd         = nullptr,
     },
-    {} // uuid is nullptr to end the list
+    {}
 };
 
 static const struct ble_gatt_svc_def CFG_SVCS[] = {
@@ -131,7 +124,7 @@ static const struct ble_gatt_svc_def CFG_SVCS[] = {
         .includes        = nullptr,
         .characteristics = CFG_CHRS,
     },
-    {} // uuid is nullptr to end the list
+    {}
 };
 
 /*** Registration *************************************************************/
@@ -153,9 +146,11 @@ bool CFGLink::registerService() {
     return true;
 }
 
+
+
 bool CFGLink::begin() {
     std::memset(&_blob, 0, sizeof(_blob));
-    
+
     _blob.magic        = BLOB_MAGIC;
     _blob.protocol_ver = BLOB_PROTOCOL_V;
     _blob.payload_len  = (uint16_t)sizeof(UserConfig);
@@ -186,7 +181,7 @@ void CFGLink::_lookupHandles() {
     }
 }
 
-/*** Notify helpers ***********************************************************/
+
 
 int CFGLink::_notify(uint16_t conn_handle, uint16_t handle, const uint8_t *data, uint16_t len) {
     if (conn_handle == BLE_HS_CONN_HANDLE_NONE || handle == 0 || len == 0) return BLE_HS_EINVAL;
@@ -347,8 +342,9 @@ int CFGLink::accessCallback(uint16_t conn_handle, uint16_t attr,
 
     switch (ctxt->op) {
         case BLE_GATT_ACCESS_OP_READ_CHR: {
-            switch ((ChrId)(uintptr_t)arg) {
-                case CHR_CFG: {
+            // unpack the id that was stored in .arg at registration time
+            switch (static_cast<CharaID>(reinterpret_cast<uintptr_t>(arg))) {
+                case CharaID::Cfg: {
                     // the blob is normally pulled with the GetConfig command,
                     // a plain read only returns the first chunk
                     const uint16_t mtu = ble_att_mtu(conn_handle);
@@ -357,12 +353,12 @@ int CFGLink::accessCallback(uint16_t conn_handle, uint16_t attr,
                     return os_mbuf_append(ctxt->om, &self._blob, take) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
                 }
 
-                case CHR_CMD_RESP: {
+                case CharaID::CmdResp: {
                     const uint8_t resp[2] = { 0, 0 };
                     return os_mbuf_append(ctxt->om, resp, sizeof(resp)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
                 }
 
-                case CHR_STATUS: {
+                case CharaID::Status: {
                     self.update();
                     return os_mbuf_append(ctxt->om, self._status, STATUS_LEN) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
                 }
@@ -374,15 +370,16 @@ int CFGLink::accessCallback(uint16_t conn_handle, uint16_t attr,
         case BLE_GATT_ACCESS_OP_WRITE_CHR: {
             const uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
             uint8_t buffer[CHUNK_PREFIX + sizeof(TransBlob)] = {};
+            
             if (len > sizeof(buffer)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
             if (os_mbuf_copydata(ctxt->om, 0, len, buffer) != 0) return BLE_ATT_ERR_UNLIKELY;
 
-            switch ((ChrId)(uintptr_t)arg) {
-                case CHR_CMD:
+            switch (static_cast<CharaID>(reinterpret_cast<uintptr_t>(arg))) { // see the note on CharaID
+                case CharaID::Cmd:
                     self._handleCmd(conn_handle, buffer, len);
                     return 0;
 
-                case CHR_CFG_WRITE: {
+                case CharaID::CfgWrite: {
                     if (len < CHUNK_PREFIX) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
 
                     const uint16_t offset = _get16(buffer);
