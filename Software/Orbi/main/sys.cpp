@@ -482,7 +482,29 @@ void Sys::joyLoop() {
             post(calib);
         }
 
+#if ORBI_DEBUGGING
+        const int64_t math_start_us = esp_timer_get_time();
         _joy.update();
+        const uint32_t math_us = (uint32_t)(esp_timer_get_time() - math_start_us);
+
+        _joy_math_sum_us += math_us;
+        if (math_us > _joy_math_max_us) _joy_math_max_us = math_us;
+        _joy_math_count++;
+        if ((now_ms() - _joy_stats_at_ms) >= 1000) {
+            SYS_I("joy math: avg %uus, max %uus, res %.2f, %u calls/s, period %ums",
+                  (unsigned)(_joy_math_sum_us / (_joy_math_count ? _joy_math_count : 1)),
+                  (unsigned)_joy_math_max_us,
+                  (double)_joy.getResidual(),
+                  (unsigned)_joy_math_count, (unsigned)tasks::JOY_PERIOD_MS);
+            _joy_math_sum_us = 0;
+            _joy_math_max_us = 0;
+            _joy_math_count = 0;
+            _joy_stats_at_ms = now_ms();
+        }
+#else
+        _joy.update();
+#endif
+
         pose_now = _joy.getPose();
 
         xQueueOverwrite(_hid_pose_queue, &pose_now);
@@ -638,7 +660,43 @@ void Sys::hidLoop() {
             _hid.setPose(axis);
         }
 
-        if (!_hid.send() && connected && _hid.isSubscribed()) {
+        const bool sent_ok = _hid.send();
+#if ORBI_DEBUGGING
+        {
+            const uint32_t tx_now = now_ms();
+            if (sent_ok) {
+                _hid_tx_ok++;
+                if (_hid_tx_last_ms != 0) {
+                    const uint32_t gap = tx_now - _hid_tx_last_ms;
+                    if (gap > _hid_tx_max_gap_ms) _hid_tx_max_gap_ms = gap;
+                }
+                _hid_tx_last_ms = tx_now;
+            } else {
+                _hid_tx_fail++;
+            }
+
+            const uint16_t interval_ms = _hid.getLinkIntervalMs();
+            if (interval_ms != _last_link_interval_ms) {
+                _last_link_interval_ms = interval_ms;
+                if (interval_ms != 0) {
+                    SYS_I("link interval now %ums (%u Hz max)",
+                          (unsigned)interval_ms, (unsigned)(1000 / interval_ms));
+                }
+            }
+
+            if ((tx_now - _hid_stats_at_ms) >= 1000) {
+                SYS_I("hid tx: ok %u/s, fail %u/s, max gap %ums, period %ums",
+                      (unsigned)_hid_tx_ok, (unsigned)_hid_tx_fail,
+                      (unsigned)_hid_tx_max_gap_ms, (unsigned)tasks::HID_PERIOD_MS);
+                _hid_tx_ok = 0;
+                _hid_tx_fail = 0;
+                _hid_tx_max_gap_ms = 0;
+                _hid_stats_at_ms = tx_now;
+            }
+        }
+#endif
+
+        if (!sent_ok && connected && _hid.isSubscribed()) {
 
             static uint32_t last_warn_ms = 0;
             const uint32_t t = now_ms();

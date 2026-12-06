@@ -21,7 +21,7 @@ class Joystick {
         const float* getSample() const { return _b; }
 
     private:
-        static constexpr uint16_t CALIB_SAMPLES = 300;
+        static constexpr uint16_t CALIB_SAMPLES = 1500;
 
         bool _sample(float out[9]);
         

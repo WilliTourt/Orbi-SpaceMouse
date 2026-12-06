@@ -2,7 +2,6 @@
 
 #include <cstdint>
 
-#include "config.h" // ORBI_DEBUGGING
 
 class Motion {
     public:
@@ -17,7 +16,8 @@ class Motion {
         // Latest solve result, should be all zeros at resting pose
         Pose getPose() { return _joystick_pose; };
 
-        // residual of the last update, for the debug log
+        // residual of the last update, for the debug log. Small means the pose
+        // explains the reading, it is what the skip logic and logs look at
         float getResidual() const { return _last_residual; };
 
         // setup, call while the joystick is untouched

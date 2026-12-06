@@ -4,12 +4,6 @@
 #include <cmath>
 #include <cfloat>
 
-#if ORBI_DEBUGGING
-#include "esp_log.h"
-static const char *TAG_MOTION = "motion";
-// temporary: prints one line per LM iteration, turn off when done
-static constexpr bool DUMP_ITERATIONS = false;
-#endif
 
 static constexpr float MU0 = 1.25663706127e-6f; // Vacuum permeability
 static constexpr float MUR = 1.00000037f;       // Relative permeability of air
@@ -424,15 +418,6 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
                 for (int i = 0; i < 3; i++) residual_err += fabsf(b_meas[sen_idx][i] - b_predict[sen_idx][i]);
             }
 
-#if ORBI_DEBUGGING
-            if (DUMP_ITERATIONS) {
-                ESP_LOGI(TAG_MOTION, "iter %u: res %.3f, lambda %.4f, pose %.3f %.3f %.3f / %.4f %.4f %.4f",
-                         (unsigned)iters, (double)residual_err, (double)lambda,
-                         (double)iter_pose.x, (double)iter_pose.y, (double)iter_pose.z,
-                         (double)iter_pose.rx, (double)iter_pose.ry, (double)iter_pose.rz);
-            }
-#endif
-
             // step 2: get j mat and JtJ
             if (iters_since_jacobian >= JACOBIAN_EVERY) {
                 _solveJacobianMat(iter_pose, b_predict);
@@ -473,15 +458,6 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             }
         }
 
-#if ORBI_DEBUGGING
-        if (DUMP_ITERATIONS) {
-            ESP_LOGI(TAG_MOTION, "  delta %.5f %.5f %.5f / %.5f %.5f %.5f lambda %.4f",
-                     (double)iter_delta.x, (double)iter_delta.y, (double)iter_delta.z,
-                     (double)iter_delta.rx, (double)iter_delta.ry, (double)iter_delta.rz,
-                     (double)lambda);
-        }
-#endif
-
         // a step this small cannot move the pose any further
         float step_max = 0.0f;
         for (int i = 0; i < 6; i++) {
@@ -512,14 +488,6 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             }
         }
 
-#if ORBI_DEBUGGING
-        if (DUMP_ITERATIONS) {
-            ESP_LOGI(TAG_MOTION, "  preview res %.3f vs %.3f -> %s",
-                     (double)residual_err_preview, (double)residual_err,
-                     (residual_err_preview < residual_err) ? "accept" : "reject");
-        }
-#endif
-
         if (residual_err_preview < residual_err) {
             lambda /= LAMBDA_STEP;
             lambda = (lambda < LAMBDA_MIN) ? LAMBDA_MIN : lambda;
@@ -537,12 +505,6 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             pose_changed = false;
         }
     }
-
-#if ORBI_DEBUGGING
-    if (DUMP_ITERATIONS) {
-        ESP_LOGI(TAG_MOTION, "solve end: res %.3f after %u iters", (double)residual_err, (unsigned)iters);
-    }
-#endif
 
     // apply overall delta
     for (int i = 0; i < 6; i++) {

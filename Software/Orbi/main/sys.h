@@ -103,7 +103,25 @@ class Sys {
         bool     _hid_connected    = false;
         bool     _hid_encrypted    = false;
         uint32_t _last_motion_ms   = 0; // any pose above the idle threshold
-        uint32_t _last_activity_ms = 0; // last user activity timestamp
+
+        // hid path statistics, debug only
+#if ORBI_DEBUGGING
+        // timing and rate counters
+        uint32_t _hid_tx_ok      = 0;
+        uint32_t _hid_tx_fail    = 0;
+        uint32_t _hid_tx_last_ms = 0;
+        uint32_t _hid_tx_max_gap_ms = 0;
+        uint32_t _hid_stats_at_ms = 0;
+        uint16_t _last_link_interval_ms = 0;
+
+        // joystick solver cost, debug only
+        uint64_t _joy_math_sum_us = 0;
+        uint32_t _joy_math_max_us = 0;
+        uint32_t _joy_math_count  = 0;
+#endif
+
+        uint32_t _joy_stats_at_ms = 0;
+        uint32_t _last_activity_ms = 0;         // last user activity timestamp
         uint32_t _pairing_deadline_ms = 0;
         uint32_t _unencrypted_timestamp_ms = 0; // link up but never encrypted
         bool     _joy_active       = false;
