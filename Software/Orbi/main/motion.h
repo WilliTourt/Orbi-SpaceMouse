@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "config.h" // ORBI_DEBUGGING
+
 class Motion {
     public:
         struct Pose { // DO NOT MODIFY STRUCTURE EVER
@@ -14,6 +16,9 @@ class Motion {
 
         // Latest solve result, should be all zeros at resting pose
         Pose getPose() { return _joystick_pose; };
+
+        // residual of the last update, for the debug log
+        float getResidual() const { return _last_residual; };
 
         // setup, call while the joystick is untouched
         void begin(float b_stable_meas[9]);
@@ -28,10 +33,23 @@ class Motion {
         void update(float b_meas[9]);
 
     private:
+        // if the current pose already explains the measurement, then idle to not burn the cpu
+        static constexpr float    SKIP_RESIDUAL     = 5.7f;
+        static constexpr uint32_t STEADY_CHECK_EVERY = 5; // while steady, verify every Nth sample
+        uint32_t _steady_ticks = 0;
+        bool     _steady = false;
+        float    _last_residual = 0.0f; // for the debug log only
+
+        float _residualOf(const Pose &pose, float b_meas[3][3]);
+
         // for better readability
         typedef float vector[3];
         typedef float point[3];
         typedef float field[3];
+
+        // the neighbouring magnet is about 29 mm away, their share of the field is very low
+        // so not merging them for 3x faster LM solve
+        static constexpr bool MERGE_NEIGHBOUR_MAGNETS = false;
 
         struct Magnet {
             /*** Magnetic ***/

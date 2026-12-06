@@ -21,7 +21,7 @@ constexpr UBaseType_t LED_PRIO = 1;
 constexpr UBaseType_t HID_PRIO = 2;
 
 constexpr uint32_t KEY_PERIOD_MS = 8;
-constexpr uint32_t JOY_PERIOD_MS = 2;
+constexpr uint32_t JOY_PERIOD_MS = 4;
 constexpr uint32_t LED_PERIOD_MS = 25;
 constexpr uint32_t HID_PERIOD_MS = 5;
 

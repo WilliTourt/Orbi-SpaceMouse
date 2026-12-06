@@ -1,11 +1,28 @@
 #include "motion.h"
 #include "config.h"
+#include <bit>
 #include <cmath>
 #include <cfloat>
+
+#if ORBI_DEBUGGING
+#include "esp_log.h"
+static const char *TAG_MOTION = "motion";
+// temporary: prints one line per LM iteration, turn off when done
+static constexpr bool DUMP_ITERATIONS = false;
+#endif
 
 static constexpr float MU0 = 1.25663706127e-6f; // Vacuum permeability
 static constexpr float MUR = 1.00000037f;       // Relative permeability of air
 static constexpr float MU  = MU0 * MUR;
+
+// 1/sqrt(x) by the bit trick plus two Newton steps, relative error ~1e-6
+static inline float _invSqrt(float x) {
+    float half_x = 0.5f * x;
+    float y = std::bit_cast<float>(0x5F3759DFu - (std::bit_cast<uint32_t>(x) >> 1));
+    y = y * (1.5f - half_x * y * y);
+    y = y * (1.5f - half_x * y * y);
+    return y;
+}
 
 static constexpr float PI = 3.14159265359f;
 static constexpr float PI2 = 6.28318530718f;
@@ -63,6 +80,17 @@ void Motion::update(float b_meas[9]) {
         b_meas_field[i][Z] = b_meas[i * 3 + 2] - _b_bias[i][Z];
     }
 
+    // steady means the last check found nothing to solve, so only verify now and then
+    if (_steady && ((++_steady_ticks % STEADY_CHECK_EVERY) != 0)) return;
+
+    _last_residual = _residualOf(_joystick_pose, b_meas_field);
+
+    if (_last_residual < SKIP_RESIDUAL) {
+        _steady = true;
+        return;
+    }
+    _steady = false;
+
     Pose delta = Pose();
     _solveLM(b_meas_field, delta);
     for (int i = 0; i < 6; i++) ((float*)&_joystick_pose)[i] += ((float*)&delta)[i];
@@ -110,7 +138,7 @@ float Motion::_calcBr(float bz, float R, float L) {
 
 void Motion::_solveForward(const uint8_t mag_idx, const uint8_t sensor_idx, 
                            Magnet::MagPose pose, field out_predicted) {
-    constexpr uint32_t NUM_DR = 8;
+    constexpr uint32_t NUM_DR = 6;
     constexpr uint32_t NUM_DPHI = 16;
 
     constexpr float dr = CFG_MAGNET_RADIUS / static_cast<float>(NUM_DR);
@@ -172,18 +200,16 @@ void Motion::_solveForward(const uint8_t mag_idx, const uint8_t sensor_idx,
             const vector qns = { s[X] - qn[X], s[Y] - qn[Y], s[Z] - qn[Z] };
             const vector qss = { s[X] - qs[X], s[Y] - qs[Y], s[Z] - qs[Z] };
 
-            const float dist_qn_s = sqrtf(qns[X]*qns[X] + qns[Y]*qns[Y] + qns[Z]*qns[Z]);
-            const float dist_qs_s = sqrtf(qss[X]*qss[X] + qss[Y]*qss[Y] + qss[Z]*qss[Z]);
-            const float dist_qn_s3 = dist_qn_s * dist_qn_s * dist_qn_s;
-            const float dist_qs_s3 = dist_qs_s * dist_qs_s * dist_qs_s;
+            // optimized sqrt
+            const float inv_qn_s = _invSqrt(qns[X]*qns[X] + qns[Y]*qns[Y] + qns[Z]*qns[Z]);
+            const float inv_qs_s = _invSqrt(qss[X]*qss[X] + qss[Y]*qss[Y] + qss[Z]*qss[Z]);
+            const float inv_qn_s3 = inv_qn_s * inv_qn_s * inv_qn_s;
+            const float inv_qs_s3 = inv_qs_s * inv_qs_s * inv_qs_s;
 
             // field attenuation (distance related)
-            const float field_atten[3] = { da * ((qns[X] / dist_qn_s3)
-                                              -  (qss[X] / dist_qs_s3)),
-                                           da * ((qns[Y] / dist_qn_s3)
-                                              -  (qss[Y] / dist_qs_s3)),
-                                           da * ((qns[Z] / dist_qn_s3)
-                                              -  (qss[Z] / dist_qs_s3)) };
+            const float field_atten[3] = { da * (qns[X] * inv_qn_s3 - qss[X] * inv_qs_s3),
+                                           da * (qns[Y] * inv_qn_s3 - qss[Y] * inv_qs_s3),
+                                           da * (qns[Z] * inv_qn_s3 - qss[Z] * inv_qs_s3) };
             for (int k = 0; k < 3; k++) b[k] += field_atten[k];
         }
     }
@@ -251,8 +277,12 @@ Motion::Magnet::MagPose Motion::_getMagPose(const uint8_t mag_idx, const Pose &j
 }
 
 void Motion::_solveJacobianMat(const Pose &joystick_pose, field b_predict[3]) {
-    constexpr float DISPLACEMENT_UNIT = 0.001f; // mm
-    constexpr float ROTATION_UNIT = 0.0001f;    // Rad
+    // the predicted field is of the order 1e5, a 0.001 mm perturbation only
+    // moves the last few bits of a float, so the finite difference is mostly
+    // rounding noise. These are large enough to stay above that noise floor
+    // while still small enough to keep the derivative local.
+    constexpr float DISPLACEMENT_UNIT = 0.01f;  // mm
+    constexpr float ROTATION_UNIT = 0.001f;     // Rad
 
     Pose pose_disturbed = joystick_pose;
     Magnet::MagPose magpose_disturbed[3] = { Magnet::MagPose() };
@@ -262,11 +292,20 @@ void Motion::_solveJacobianMat(const Pose &joystick_pose, field b_predict[3]) {
     for (int col = 0; col < 6; col++) { // calc delta xyz on 1..3 columns, rx,ry,rz on 4..6
         pose_disturbed = joystick_pose;
         ((float*)&(pose_disturbed))[col] += (col < 3) ? DISPLACEMENT_UNIT : ROTATION_UNIT;
-        for (int mag_idx = 0; mag_idx < 3; mag_idx++) {
-            magpose_disturbed[mag_idx] = _getMagPose(mag_idx, pose_disturbed);
-        }
-        for (int sen_idx = 0; sen_idx < 3; sen_idx++) {
-            _solveForward(sen_idx, magpose_disturbed, b_disturbed[sen_idx]);
+
+        if (MERGE_NEIGHBOUR_MAGNETS) {
+            for (int mag_idx = 0; mag_idx < 3; mag_idx++) {
+                magpose_disturbed[mag_idx] = _getMagPose(mag_idx, pose_disturbed);
+            }
+            for (int sen_idx = 0; sen_idx < 3; sen_idx++) {
+                _solveForward(sen_idx, magpose_disturbed, b_disturbed[sen_idx]);
+            }
+        } else {
+            // one magnet per sensor
+            for (int mag_idx = 0; mag_idx < 3; mag_idx++) {
+                magpose_disturbed[mag_idx] = _getMagPose(mag_idx, pose_disturbed);
+                _solveForward(mag_idx, magpose_disturbed, b_disturbed[mag_idx]);
+            }
         }
 
         for (int row = 0; row < 9; row++) {
@@ -311,21 +350,50 @@ bool Motion::_cholesky(const float A[6][6], const float b[6], Pose &delta) {
     return true;
 }
 
-void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
-    constexpr uint32_t MAX_ITERATIONS = 15;
-    constexpr float    DEADZONE = 1.0f;
+float Motion::_residualOf(const Pose &pose, float b_meas[3][3]) {
+    Magnet::MagPose magpose[3] = { Magnet::MagPose() };
+    for (int mag_idx = 0; mag_idx < 3; mag_idx++) magpose[mag_idx] = _getMagPose(mag_idx, pose);
 
-    constexpr float    LAMBDA_DEFAULT = 0.1f;
+    float residual = 0.0f;
+    field b_predict[3] = { {0}, {0}, {0} };
+    for (int sen_idx = 0; sen_idx < 3; sen_idx++) {
+        if (MERGE_NEIGHBOUR_MAGNETS) {
+            _solveForward(sen_idx, magpose, b_predict[sen_idx]);
+        } else {
+            _solveForward(sen_idx, sen_idx, magpose[sen_idx], b_predict[sen_idx]);
+        }
+        for (int i = 0; i < 3; i++) residual += fabsf(b_meas[sen_idx][i] - b_predict[sen_idx][i]);
+    }
+    return residual;
+}
+
+void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
+    constexpr uint32_t MAX_ITERATIONS = 30;
+
+    // the resting residual is about 4.5, a lower DEADZONE can never be reached
+    constexpr float    DEADZONE = SKIP_RESIDUAL - 0.5f;
+
+    constexpr float    LAMBDA_DEFAULT = 0.007f;
     constexpr float    LAMBDA_STEP = 3.0f;
-    constexpr float    LAMBDA_MAX = 1000.0f;
-    constexpr float    LAMBDA_MIN = 0.02f;
+    constexpr float    LAMBDA_MAX = 100.0f;
+    constexpr float    LAMBDA_MIN = 0.002f;
 
     constexpr float    MAX_STEP_MM = 1.0f;
     constexpr float    MAX_STEP_RAD = 0.05f;
 
+    // a step smaller than this cannot move the pose meaningfully, so the loop
+    // stops instead of burning the rest of the iteration budget
+    constexpr bool     EARLY_EXIT_ON_SMALL_STEP = true;
+
+    // the jacobian costs about two thirds of a round but the poses are not changing much
+    // between rounds, so rebuild it every JACOBIAN_EVERY rounds instead of every round
+    constexpr uint32_t JACOBIAN_EVERY = 2;
+
     // iters ctrl
     float residual_err = FLT_MAX;
     uint32_t iters = 0;
+
+    uint32_t iters_since_jacobian = JACOBIAN_EVERY; // forces j calc on the first round
     bool pose_changed = true; // to decide whether to calc residual_err and j mat again
     // true on first round because nothing is computed yet
 
@@ -346,15 +414,33 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             // step 1: residual error
             residual_err = 0.0f;
             for (int sen_idx = 0; sen_idx < 3; sen_idx++) {
-                _solveForward(sen_idx, magpose, b_predict[sen_idx]);
+                if (MERGE_NEIGHBOUR_MAGNETS) {
+                    _solveForward(sen_idx, magpose, b_predict[sen_idx]);
+                } else {
+                    _solveForward(sen_idx, sen_idx, magpose[sen_idx], b_predict[sen_idx]);
+                }
 
                 // add every sensor's x,y,z error
                 for (int i = 0; i < 3; i++) residual_err += fabsf(b_meas[sen_idx][i] - b_predict[sen_idx][i]);
             }
 
+#if ORBI_DEBUGGING
+            if (DUMP_ITERATIONS) {
+                ESP_LOGI(TAG_MOTION, "iter %u: res %.3f, lambda %.4f, pose %.3f %.3f %.3f / %.4f %.4f %.4f",
+                         (unsigned)iters, (double)residual_err, (double)lambda,
+                         (double)iter_pose.x, (double)iter_pose.y, (double)iter_pose.z,
+                         (double)iter_pose.rx, (double)iter_pose.ry, (double)iter_pose.rz);
+            }
+#endif
+
             // step 2: get j mat and JtJ
-            _solveJacobianMat(iter_pose, b_predict);
-            _j_mats.solve();
+            if (iters_since_jacobian >= JACOBIAN_EVERY) {
+                _solveJacobianMat(iter_pose, b_predict);
+                _j_mats.solve();
+                iters_since_jacobian = 0;
+            } else {
+                iters_since_jacobian++;
+            }
         }
 
         _j_mats.damp(lambda);
@@ -387,6 +473,23 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             }
         }
 
+#if ORBI_DEBUGGING
+        if (DUMP_ITERATIONS) {
+            ESP_LOGI(TAG_MOTION, "  delta %.5f %.5f %.5f / %.5f %.5f %.5f lambda %.4f",
+                     (double)iter_delta.x, (double)iter_delta.y, (double)iter_delta.z,
+                     (double)iter_delta.rx, (double)iter_delta.ry, (double)iter_delta.rz,
+                     (double)lambda);
+        }
+#endif
+
+        // a step this small cannot move the pose any further
+        float step_max = 0.0f;
+        for (int i = 0; i < 6; i++) {
+            const float step_abs = fabsf(((float*)&iter_delta)[i]);
+            if (step_abs > step_max) step_max = step_abs;
+        }
+        if (EARLY_EXIT_ON_SMALL_STEP && step_max < 1e-4f) break;
+
         // step 6: update pose, lambda and start next iteration
         // if pose_preview shows a lower residual error, then update pose and lambda
         Pose pose_preview = iter_pose;
@@ -399,11 +502,23 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             magpose_preview[mag_idx] = _getMagPose(mag_idx, pose_preview);
         }
         for (int sen_idx = 0; sen_idx < 3; sen_idx++) {
-            _solveForward(sen_idx, magpose_preview, b_predict_preview[sen_idx]);
+            if (MERGE_NEIGHBOUR_MAGNETS) {
+                _solveForward(sen_idx, magpose_preview, b_predict_preview[sen_idx]);
+            } else {
+                _solveForward(sen_idx, sen_idx, magpose_preview[sen_idx], b_predict_preview[sen_idx]);
+            }
             for (int i = 0; i < 3; i++) {
                 residual_err_preview += fabsf(b_meas[sen_idx][i] - b_predict_preview[sen_idx][i]);
             }
         }
+
+#if ORBI_DEBUGGING
+        if (DUMP_ITERATIONS) {
+            ESP_LOGI(TAG_MOTION, "  preview res %.3f vs %.3f -> %s",
+                     (double)residual_err_preview, (double)residual_err,
+                     (residual_err_preview < residual_err) ? "accept" : "reject");
+        }
+#endif
 
         if (residual_err_preview < residual_err) {
             lambda /= LAMBDA_STEP;
@@ -422,6 +537,12 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             pose_changed = false;
         }
     }
+
+#if ORBI_DEBUGGING
+    if (DUMP_ITERATIONS) {
+        ESP_LOGI(TAG_MOTION, "solve end: res %.3f after %u iters", (double)residual_err, (unsigned)iters);
+    }
+#endif
 
     // apply overall delta
     for (int i = 0; i < 6; i++) {
