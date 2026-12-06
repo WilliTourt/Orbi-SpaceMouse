@@ -25,7 +25,7 @@ public:
     ~GlView() override;
 
     // 设备姿态驱动：弧度或任意单位，内部只取方向
-    void setDeviceTilt(float rx, float ry, float rz);
+    void setJoystickPose(const orbi::core::OrbiFrame& frame);
     void setLedColors(const orbi::core::OrbiFrame::LedColors& colors);
     void setDark(bool dark) { m_dark = dark; update(); }
     void setInteriorVisible(bool visible) { m_interiorVisible = visible; update(); }
@@ -74,7 +74,7 @@ private:
     float m_dist  = 15.2f;
 
     // 设备姿态（叠加在模型上）
-    QVector3D m_tilt;
+    QMatrix4x4 m_joystickPose;
 
     // 交互
     QPoint m_lastPos;

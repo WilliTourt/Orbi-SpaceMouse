@@ -115,6 +115,11 @@ MainWindow::MainWindow(QWidget* parent)
 
     // ---- 设备与刷新 ----
     m_shared.open();          // 给插件读的共享内存
+    auto* discovery = new QTimer(this);
+    connect(discovery, &QTimer::timeout, this, [this] {
+        if (!m_dev.isOpen()) connectDevice();
+    });
+    discovery->start(1500);
     connectDevice();
 
     // ---- 自动拉起桥接进程：让原厂 CAD 插件能直接找到"驱动" ----
@@ -155,7 +160,7 @@ void MainWindow::connectDevice()
 {
     oc::HidDeviceInfo info;
     if (!oc::findMultiAxisDevice(info)) {
-        setLinkStatus(false, QStringLiteral("未找到设备"));
+        setLinkStatus(false, QStringLiteral("等待设备连接"));
         return;
     }
 
@@ -170,14 +175,23 @@ void MainWindow::connectDevice()
             m_latest   = f;
             m_hasFrame = true;
         },
-        [this](bool ok, const std::string& msg) {
-            const QString text = QString::fromStdString(msg);
-            QMetaObject::invokeMethod(this, [this, ok, text] {
-                setLinkStatus(ok, ok ? QStringLiteral("已连接") : text);
+        [this](bool ok, const std::string&) {
+            QMetaObject::invokeMethod(this, [this, ok] {
+                if (ok) {
+                    setLinkStatus(true, QStringLiteral("已连接"));
+                    return;
+                }
+                m_dev.close();
+                m_hasFrame = false;
+                m_axis.reset();
+                m_mapping.processButtons(0);
+                if (m_gl) m_gl->setJoystickPose({});
+                if (m_shared.isOpen()) m_shared.publish(oc::OrbiSharedState{});
+                setLinkStatus(false, QStringLiteral("已断开，等待重连"));
+
             }, Qt::QueuedConnection);
         });
-
-    setLinkStatus(true, QStringLiteral("已连接"));
+    setLinkStatus(false, QStringLiteral("等待设备数据"));
 }
 
 void MainWindow::onTick()
@@ -199,12 +213,10 @@ void MainWindow::onTick()
 
     if (has) {
         m_axis.process(f, m_axisOut);
-        if (m_gl) m_gl->setLedColors(f.ledColors);
-
-        if (m_gl)
-            m_gl->setDeviceTilt(m_axisOut[oc::OrbiFrame::Rx],
-                                m_axisOut[oc::OrbiFrame::Ry],
-                                m_axisOut[oc::OrbiFrame::Rz]);
+        if (m_gl) {
+            m_gl->setLedColors(f.ledColors);
+            m_gl->setJoystickPose(f);
+        }
 
         for (int i = 0; i < m_axisValues.size() && i < oc::OrbiFrame::kAxisCount; ++i) {
             const float v = m_axisOut[i];

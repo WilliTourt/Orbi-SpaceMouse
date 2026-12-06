@@ -181,8 +181,7 @@ void HidDevice::start(FrameCallback onFrame, StatusCallback onStatus)
 
 void HidDevice::stop()
 {
-    if (!m_running.exchange(false))
-        return;
+    m_running.store(false);
     if (m_handle)
         CancelIoEx(reinterpret_cast<HANDLE>(m_handle), nullptr);
     if (m_thread.joinable())
@@ -195,14 +194,14 @@ void HidDevice::readLoop()
     HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!ev) {
         m_running.store(false);
+        if (m_onStatus) m_onStatus(false, "event creation failed");
         return;
     }
 
     std::vector<uint8_t> buf(size_t(m_reportLen) + 8, 0);
     OrbiFrame frame;
 
-    if (m_onStatus)
-        m_onStatus(true, m_product);
+    bool receivedFrame = false;
 
     while (m_running.load()) {
         OVERLAPPED ov{};
@@ -216,20 +215,17 @@ void HidDevice::readLoop()
             DWORD err = GetLastError();
             if (err != ERROR_IO_PENDING) {
                 ++m_errorCount;
-                if (m_onStatus)
-                    m_onStatus(false, "read failed: " + std::to_string(err));
                 break;
             }
-            // 等数据，同时留出响应 stop() 的窗口
-            DWORD w = WaitForSingleObject(ev, 50);
-            if (w != WAIT_OBJECT_0) {
+            DWORD wait;
+            do {
+                wait = WaitForSingleObject(ev, 100);
+            } while (wait == WAIT_TIMEOUT && m_running.load());
+            if (wait != WAIT_OBJECT_0)
                 CancelIoEx(h, &ov);
-                WaitForSingleObject(ev, 20);
-                continue;
-            }
-            if (!GetOverlappedResult(h, &ov, &got, FALSE)) {
-                ++m_errorCount;
-                continue;
+            if (!GetOverlappedResult(h, &ov, &got, TRUE)) {
+                if (m_running.load()) ++m_errorCount;
+                break;
             }
         }
 
@@ -237,12 +233,15 @@ void HidDevice::readLoop()
             continue;
 
         if (frame.parse(buf.data(), int(got))) {
+            if (!receivedFrame && m_onStatus) m_onStatus(true, m_product);
+            receivedFrame = true;
             ++m_frameCount;
             if (m_onFrame)
                 m_onFrame(frame);
         }
     }
 
+    m_running.store(false);
     CloseHandle(ev);
     if (m_onStatus)
         m_onStatus(false, "disconnected");

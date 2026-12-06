@@ -21,6 +21,7 @@ layout(location = 1) in vec3 aNormal;
 
 uniform bool uFloor;
 uniform mat4 uModel;
+uniform mat4 uPart;
 uniform mat4 uView;
 uniform mat4 uProj;
 uniform mat3 uNormalMat;
@@ -31,7 +32,7 @@ out vec3 vLocal;
 
 void main()
 {
-    vLocal = aPos;
+    vLocal = (uPart * vec4(aPos,1)).xyz;
     if (uFloor) {
         const vec2 corners[4] = vec2[4](vec2(-4,-4),vec2(4,-4),vec2(-4,4),vec2(4,4));
         vec2 xz = corners[gl_VertexID];
@@ -40,9 +41,9 @@ void main()
         gl_Position = uProj*uView*vec4(vWorld,1);
         return;
     }
-    vec4 wp = uModel * vec4(aPos, 1.0);
+    vec4 wp = uModel * vec4(vLocal, 1.0);
     vWorld  = wp.xyz;
-    vNormal = uNormalMat * aNormal;
+    vNormal = uNormalMat * mat3(uPart) * aNormal;
     gl_Position = uProj * uView * wp;
 }
 )";
@@ -198,9 +199,30 @@ void GlView::setLedColors(const orbi::core::OrbiFrame::LedColors& colors)
     update();
 }
 
-void GlView::setDeviceTilt(float rx, float ry, float rz)
+void GlView::setJoystickPose(const orbi::core::OrbiFrame& frame)
 {
-    m_tilt = QVector3D(rx, ry, rz);
+    using Frame = orbi::core::OrbiFrame;
+    // Invert the default firmware position-mode calibration.
+    auto physical = [&](Frame::Axis axis) {
+        const float value = qBound(-1.f, float(frame.axis[axis])/Frame::kLogicalMax, 1.f);
+        if (value == 0.f) return 0.f;
+        const bool linear = axis <= Frame::Z;
+        const float dead = linear ? .060f : .0075f;
+        const float limit = linear ? 1.5f : .14f;
+        return std::copysign(dead + std::abs(value)*(limit-dead), value);
+    };
+    // Mesh export uses 40 units/metre with its origin 24 mm above the base.
+    constexpr float unitsPerMm = .040f;
+    const QVector3D pivot(0, (41.f-24.f)*unitsPerMm, 0);
+    QMatrix4x4 pose;
+    pose.translate(unitsPerMm*QVector3D(physical(Frame::X),-physical(Frame::Z),physical(Frame::Y)));
+    pose.translate(pivot);
+    pose.rotate(qRadiansToDegrees(physical(Frame::Rz)),0,-1,0);
+    pose.rotate(qRadiansToDegrees(physical(Frame::Ry)),0,0,1);
+    pose.rotate(qRadiansToDegrees(physical(Frame::Rx)),1,0,0);
+    pose.translate(-pivot);
+    if (pose == m_joystickPose) return;
+    m_joystickPose = pose;
     update();
 }
 
@@ -401,11 +423,6 @@ void GlView::paintGL()
 
     QMatrix4x4 model;
     model.rotate(m_spinAngle, 0, 1, 0);
-    // 设备姿态叠加：Rx/Ry/Rz 分别绕对应轴倾斜
-    model.rotate(m_tilt.x() * 15.0f, 1, 0, 0);
-    model.rotate(m_tilt.y() * 15.0f, 0, 1, 0);
-    model.rotate(m_tilt.z() * 15.0f, 0, 0, 1);
-
     const QMatrix3x3 normalMat = model.normalMatrix();
 
     m_prog->bind();
@@ -418,6 +435,8 @@ void GlView::paintGL()
     m_prog->setUniformValue("uDark", m_dark);
     m_prog->setUniformValue("uProj",  proj);
     m_prog->setUniformValue("uView",  view);
+    const QMatrix4x4 neutral;
+    m_prog->setUniformValue("uPart", neutral);
     m_prog->setUniformValue("uModel", model);
     m_prog->setUniformValue("uNormalMat", normalMat);
     m_prog->setUniformValue("uBase", QVector3D(0.62f, 0.64f, 0.70f));
@@ -456,7 +475,9 @@ void GlView::paintGL()
             m_prog->setUniformValue("uEmitter",emitter);
             m_prog->setUniformValue("uMetal", i < 5);
             m_prog->setUniformValue("uBase",i < 7 ? colors[i] : m_internalColors[i-7]);
+            if (i == 0) m_prog->setUniformValue("uPart", m_joystickPose);
             glDrawArrays(GL_TRIANGLES,first,m_counts[i]);
+            if (i == 0) m_prog->setUniformValue("uPart", neutral);
             first+=m_counts[i];
         }
         if (!m_picking) {

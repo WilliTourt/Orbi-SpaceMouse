@@ -66,7 +66,7 @@ struct UserConfig {
     float    joystick_speed_mm_s     = 60.0f;   // velocity mode: mm/s at full scale
     float    joystick_speed_rad_s    = 2.0f;    // velocity mode: rad/s at full scale
     float    joystick_smoothing      = 0.0f;    // 0 = off, else low pass weight 0..1
-    uint8_t  joystick_invert_mask    = 0;       // bit0..2 = xyz, bit3..5 = rx,ry,rz
+    uint8_t  joystick_invert_mask    = 0x36;    // bit0..2 = xyz, bit3..5 = rx,ry,rz
     uint8_t  joystick_output_mode    = 0;       // 0 = position, 1 = velocity
     uint8_t  joystick_axis_map[6]    = { 0, 1, 2, 3, 4, 5 }; // out[i] = in[map[i]]
 
