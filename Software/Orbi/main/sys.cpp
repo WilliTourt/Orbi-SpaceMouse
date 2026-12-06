@@ -629,6 +629,9 @@ void Sys::hidLoop() {
             _hid.setBattery(bat_val);
         }
 
+        // the gap callback only flags it, the request itself must come from a task
+        _hid.applyFasterLink();
+
         // tell sys if the host is connected
         const bool connected = _hid.isConnected();
         if (connected != _hid_connected) {

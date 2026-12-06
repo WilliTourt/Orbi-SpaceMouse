@@ -136,6 +136,10 @@ class HID {
         bool isReady() const { return _dev != nullptr; }
         bool isConnected() const { return _connected; }
         bool isEncrypted() const { return _conn_encrypted; }
+        // current connection interval in ms, 0 when not connected
+        uint16_t getLinkIntervalMs();
+        // send the pending connection parameter request, call from a task
+        void applyFasterLink();
         bool isSubscribed() const { return _input_subscribed; }
         TransType getTransType() const { return _trans_type; }
 
@@ -154,6 +158,16 @@ class HID {
 
     private:
         static HID* _inst;
+
+        // connection interval asked for after encryption, in 1.25 ms units.
+        // 6 = 7.5 ms, 9 = 11.25 ms. The host may refuse; the hid task walks down
+        // the list and keeps the fastest one it got.
+        static constexpr uint16_t BLE_FAST_ITVL_MIN = 6;
+        static constexpr uint16_t BLE_FAST_ITVL_MAX = 6;
+        static constexpr uint16_t BLE_ITVL_RETRY = 9;      // 11.25 ms, second attempt
+        static constexpr uint32_t BLE_ITVL_RETRY_MS = 3000; // wait this long before walking down
+        // supervision timeout in 10 ms units
+        static constexpr uint16_t BLE_FAST_SUPERVISION_TIMEOUT = 400;
 
         static constexpr const char* ADVERTISING_NAME  = "Orbi SpaceMouse";
         static constexpr const char* DEVICE_NAME       = "Orbi SpaceMouse";
@@ -185,10 +199,13 @@ class HID {
         TransType _trans_type = TransType::None;
         esp_hidd_dev_t *_dev  = nullptr;
 
-        bool _connected          = false; // something is connected, but nothing is usable
-        bool _conn_encrypted     = false; // has paired and encrypted with host
-        bool _input_subscribed   = false; // host wrote the report cccd, we may send now
-        bool _battery_subscribed = false; // host wrote the battery cccd
+        bool _connected           = false; // something is connected, but nothing is usable
+        bool _conn_encrypted      = false; // has paired and encrypted with host
+        bool _input_subscribed    = false; // host wrote the report cccd, we may send now
+        bool _battery_subscribed  = false; // host wrote the battery cccd
+        bool _want_faster_link    = false; // set by the gap callback, sent by the hid task
+        uint8_t _link_attempt     = 0;     // 0 = 7.5 ms, 1 = 11.25 ms, 2 = give up
+        uint32_t _link_attempt_ms = 0;
 
         bool     _pairing_window = false;  // set by beginPairing()
         bool     _refused_peer   = false;  // the last connection was kicked out

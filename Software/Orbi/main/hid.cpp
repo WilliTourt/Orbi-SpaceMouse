@@ -194,10 +194,84 @@ bool HID::onGapConnect(uint16_t conn_handle) {
 }
 
 void HID::onGapDisconnect() {
+    if (_inst) _inst->_want_faster_link = false;
+
     if (_inst) _inst->_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 }
 
+void HID::applyFasterLink() {
+    if (!_want_faster_link) return;
+    if (_conn_handle == BLE_HS_CONN_HANDLE_NONE || !_conn_encrypted) return;
+
+    // one attempt per BLE_ITVL_RETRY_MS so a slow host has time to answer
+    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (_link_attempt > 0 && (now_ms - _link_attempt_ms) < BLE_ITVL_RETRY_MS) return;
+
+    const uint16_t granted = getLinkIntervalMs();
+
+    uint16_t want = 0;
+    switch (_link_attempt) {
+        case 0: want = BLE_FAST_ITVL_MIN; break;   // 7.5 ms
+        case 1: want = BLE_ITVL_RETRY;    break;   // 11.25 ms
+        default:                                   // out of options
+            if (granted > (uint16_t)(BLE_ITVL_RETRY * 125 / 100)) {
+                ESP_LOGW(TAG, "host kept the link at %ums, the fastest it allows", (unsigned)granted);
+            } else {
+                ESP_LOGI(TAG, "link settled at %ums", (unsigned)granted);
+            }
+            _want_faster_link = false;
+            return;
+    }
+
+    if (granted != 0 && granted <= (uint16_t)(want * 125 / 100)) {
+        _want_faster_link = false;
+        return;
+    }
+
+    struct ble_gap_upd_params faster = {};
+    faster.itvl_min            = want;
+    faster.itvl_max            = want;
+    faster.latency             = 0;
+    faster.supervision_timeout = BLE_FAST_SUPERVISION_TIMEOUT;
+    faster.min_ce_len          = 0;
+    faster.max_ce_len          = 0;
+
+    const int rc = ble_gap_update_params(_conn_handle, &faster);
+    ESP_LOGI(TAG, "asked for %.2f ms interval (attempt %u), rc=%d",
+             (double)want * 1.25, (unsigned)_link_attempt, rc);
+
+    _link_attempt++;
+    _link_attempt_ms = now_ms;
+}
+
+uint16_t HID::getLinkIntervalMs() {
+    if (_conn_handle == BLE_HS_CONN_HANDLE_NONE) return 0;
+
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(_conn_handle, &desc) != 0) return 0;
+
+    return (uint16_t)(desc.conn_itvl * 125 / 100); // 1.25 ms units to ms
+}
+
 void HID::onGapEncrypted(uint16_t conn_handle) {
+    // the connection interval caps how fast reports can ever reach the host
+    struct ble_gap_conn_desc link_desc;
+    if (ble_gap_conn_find(conn_handle, &link_desc) == 0) {
+        // conn_itvl is in 1.25 ms units
+        const uint32_t interval_us = (uint32_t)link_desc.conn_itvl * 1250;
+        ESP_LOGI(TAG, "link interval %ums (%u Hz max), latency %u, timeout %ums",
+                 (unsigned)(interval_us / 1000),
+                 (unsigned)(1000000 / interval_us),
+                 (unsigned)link_desc.conn_latency,
+                 (unsigned)(link_desc.supervision_timeout * 10));
+    }
+
+    // flag faster link request and let the hid task send it
+    if (_inst != nullptr) {
+        _inst->_want_faster_link = true;
+        _inst->_link_attempt = 0;
+    }
+
     if (_inst == nullptr || !_inst->_pairing_window) return;
 
     struct ble_gap_conn_desc desc;
