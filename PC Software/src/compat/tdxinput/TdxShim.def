@@ -1,0 +1,12 @@
+; TDxInput 兼容层的导出表
+;
+; 源码里的函数叫 OrbiXxx，这里映射成 COM 要求的四个标准导出名。
+; 这样既避开 ole2.h 的 dllimport 声明冲突，regsvr32 也照常能调。
+
+LIBRARY OrbiTdxInput
+
+EXPORTS
+    DllGetClassObject    = OrbiDllGetClassObject
+    DllCanUnloadNow      = OrbiDllCanUnloadNow
+    DllRegisterServer    = OrbiDllRegisterServer
+    DllUnregisterServer  = OrbiDllUnregisterServer

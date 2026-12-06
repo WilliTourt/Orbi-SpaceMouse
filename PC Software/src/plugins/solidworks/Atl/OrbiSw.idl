@@ -1,0 +1,55 @@
+// OrbiSw.idl —— 我们自己的类型库
+//
+// 目的：像 TDxSW64 一样，把类型库嵌进 DLL 并注册到 CLSID\TypeLib。
+// SolidWorks 拿到 GetTypeInfo 时就有正规的 ITypeInfo 可用，
+// 不用去加载它自己的 swpublished.tlb（那条路会把 Design Checker 带崩）。
+
+import "oaidl.idl";
+import "ocidl.idl";
+
+// ------------------------------------------------------------------
+//  ISwAddin
+//  IID 必须和 SolidWorks 期望的一致（SWPublished 里用的那个）
+// ------------------------------------------------------------------
+[
+    uuid(DA306A0D-EAC5-4406-8610-B1DA805D9270),
+    version(1.0),
+    helpstring("Orbi ISwAddin Interface")
+]
+dispinterface ISwAddin
+{
+    properties:
+    methods:
+        [id(1), helpstring("Connect the add-in to SolidWorks")]
+        HRESULT ConnectToSW([in] IDispatch* ThisSW,
+                            [in] long Cookie,
+                            [out, retval] VARIANT_BOOL* IsConnected);
+
+        [id(2), helpstring("Disconnect the add-in")]
+        HRESULT DisconnectFromSW([out, retval] VARIANT_BOOL* IsDisconnected);
+};
+
+// ------------------------------------------------------------------
+//  类型库
+// ------------------------------------------------------------------
+[
+    uuid(7E4F2A92-3B5C-4D8E-9A1F-6C2D8B0E5F37),
+    version(1.0),
+    helpstring("Orbi SolidWorks Add-in 1.0 Type Library")
+]
+library OrbiSwLib
+{
+    importlib("stdole32.tlb");
+    importlib("stdole2.tlb");
+
+    dispinterface ISwAddin;
+
+    [
+        uuid(7E4F2A91-3B5C-4D8E-9A1F-6C2D8B0E5F37),
+        helpstring("Orbi 3D Mouse Add-in")
+    ]
+    coclass OrbiSwAddin
+    {
+        [default] dispinterface ISwAddin;
+    };
+};

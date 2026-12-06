@@ -1,0 +1,29 @@
+# 构建产物
+build/
+out/
+bin/
+
+# Visual Studio / CMake
+.vs/
+CMakeUserPresets.json
+*.sln
+*.vcxproj*
+*.user
+
+# 编译中间物
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.idb
+
+# Qt 产物
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store

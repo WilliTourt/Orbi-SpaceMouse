@@ -1,0 +1,14 @@
+<RCC><qresource prefix="/">
+<file>art/device.png</file>
+<file>art/device-dark.png</file>
+<file>art/mask.png</file>
+<file>art/part0.mesh</file>
+<file>art/part1.mesh</file>
+<file>art/part2.mesh</file>
+<file>art/part3.mesh</file>
+<file>art/part4.mesh</file>
+<file>art/part5.mesh</file>
+<file>art/part6.mesh</file>
+<file>art/internal.json</file>
+<file>art/internal.meshz</file>
+</qresource></RCC>

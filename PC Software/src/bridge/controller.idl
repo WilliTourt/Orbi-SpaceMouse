@@ -1,0 +1,15 @@
+[
+    uuid(59147ae0-7eae-11d3-b7f8-0800690f904a),
+    version(1.0),
+    implicit_handle(handle_t controllerBinding),
+    pointer_default(ref)
+]
+interface Controller
+{
+    // Local procedure and parameter names. Scalar meanings are unknown.
+    void Op0([out] long *a, [out] long *b, [out] long *c, [out] long *d);
+    void Op1([out] long *a);
+    void Op2([in] long a, [in] long b);
+    void ReadAxes([out] short axes[6]);
+    void Op4([in] long a, [in] long b, [in] long c, [out] long *d);
+}

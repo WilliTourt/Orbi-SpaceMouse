@@ -1,1 +1,14 @@
-Software/Orbi/build
+# 构建产物
+MCU Software/Orbi/build/
+PC Software/build/
+
+# MSVC 中间文件
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.idb
+
+# 编辑器
+.vs/
