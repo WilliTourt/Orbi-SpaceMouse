@@ -118,6 +118,9 @@ class Sys {
         uint64_t _joy_math_sum_us = 0;
         uint32_t _joy_math_max_us = 0;
         uint32_t _joy_math_count  = 0;
+
+        static constexpr uint32_t JOY_SLOW_WARN_US = 40000; // a _joy.update() slower than this would have alarm log
+        static constexpr uint32_t HID_GAP_WARN_MS  = 20;    // a send gap larger than this would have alarm log
 #endif
 
         uint32_t _joy_stats_at_ms = 0;

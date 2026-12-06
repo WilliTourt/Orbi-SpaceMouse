@@ -491,11 +491,13 @@ void Sys::joyLoop() {
         if (math_us > _joy_math_max_us) _joy_math_max_us = math_us;
         _joy_math_count++;
         if ((now_ms() - _joy_stats_at_ms) >= 1000) {
-            SYS_I("joy math: avg %uus, max %uus, res %.2f, %u calls/s, period %ums",
-                  (unsigned)(_joy_math_sum_us / (_joy_math_count ? _joy_math_count : 1)),
-                  (unsigned)_joy_math_max_us,
-                  (double)_joy.getResidual(),
-                  (unsigned)_joy_math_count, (unsigned)tasks::JOY_PERIOD_MS);
+            if (_joy_math_max_us > JOY_SLOW_WARN_US) {
+                SYS_W("joy slow: max %uus avg %uus, res %.2f, %u calls/s",
+                      (unsigned)_joy_math_max_us,
+                      (unsigned)(_joy_math_sum_us / (_joy_math_count ? _joy_math_count : 1)),
+                      (double)_joy.getResidual(),
+                      (unsigned)_joy_math_count);
+            }
             _joy_math_sum_us = 0;
             _joy_math_max_us = 0;
             _joy_math_count = 0;
@@ -688,9 +690,11 @@ void Sys::hidLoop() {
             }
 
             if ((tx_now - _hid_stats_at_ms) >= 1000) {
-                SYS_I("hid tx: ok %u/s, fail %u/s, max gap %ums, period %ums",
-                      (unsigned)_hid_tx_ok, (unsigned)_hid_tx_fail,
-                      (unsigned)_hid_tx_max_gap_ms, (unsigned)tasks::HID_PERIOD_MS);
+                if (_hid_tx_fail != 0 || _hid_tx_max_gap_ms > HID_GAP_WARN_MS) {
+                    SYS_W("hid tx trouble: ok %u/s, fail %u/s, max gap %ums, period %ums",
+                          (unsigned)_hid_tx_ok, (unsigned)_hid_tx_fail,
+                          (unsigned)_hid_tx_max_gap_ms, (unsigned)tasks::HID_PERIOD_MS);
+                }
                 _hid_tx_ok = 0;
                 _hid_tx_fail = 0;
                 _hid_tx_max_gap_ms = 0;
