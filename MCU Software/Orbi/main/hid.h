@@ -129,6 +129,7 @@ class HID {
 
         // drop the current link and advertise, the old bond stays until a new host finishes encryption
         void disconnect();   // drop the current link, used by the watchdog
+        void clearAllBonds(); // forget every paired host, the link drops too
         void beginPairing();
         void endPairing();
 

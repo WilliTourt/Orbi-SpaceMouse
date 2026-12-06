@@ -1,5 +1,6 @@
 #include "hid.h"
 
+#include "cfg_link.h"
 #include "esp_hid_gap.h"
 #include "services/gap/ble_svc_gap.h"
 #include "host/ble_hs.h"
@@ -125,6 +126,12 @@ bool HID::_beginBle() {
     err = esp_hidd_dev_battery_set(_dev, _battery);
     if (err != ESP_OK) return false;
 
+    if (!CFGLink::instance().registerService()) ESP_LOGE(TAG, "cfg service registration failed");
+    CFGLink::instance().begin();
+
+    // let the config blob travel in one packet where the host allows it
+    ble_att_set_preferred_mtu(244 + 3);
+
     ble_store_config_init();
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr; // manage pairing data
 
@@ -140,6 +147,19 @@ bool HID::_peerIsBonded(const ble_addr_t *addr) const {
         if (memcmp(&peers[i], addr, sizeof(ble_addr_t)) == 0) return true;
     }
     return false;
+}
+
+void HID::clearAllBonds() {
+    ble_addr_t peers[8];
+    int count = 0;
+    if (ble_store_util_bonded_peers(peers, &count, 8) == 0) {
+        for (int i = 0; i < count; i++) ble_store_util_delete_peer(&peers[i]);
+    }
+
+    _refused_peer = false;
+    ESP_LOGI(TAG, "cleared %d bond(s)", count);
+
+    disconnect();
 }
 
 void HID::_deleteOtherBonds(const ble_addr_t *bond_to_keep) const {

@@ -3,8 +3,12 @@
 #include <cstdint>
 
 
-
+// NOTE: keep ORBI_VERSION and FW_XXXXX in sync
 #define ORBI_VERSION "1.0.0"
+#define FW_MAJOR 1u
+#define FW_MINOR 0u
+#define FW_PATCH 0u
+
 #define ORBI_DEBUGGING 1   // 0 = normal firmware, 1 = test (see ORBI_TEST in main.cpp)
 
 

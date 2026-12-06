@@ -20,11 +20,13 @@
 
 
 // TODOs:
-// PC Software
-// PC software <--> Device protocol
-// joystick recalibration -> PC software configure?
-// UserConfig _blob.cfg has many things to be writable by PC, and to be attached to who need it
-// ...
+// [x] PC Software
+// [x] PC software <--> Device protocol
+// [x] joystick recalibration -> PC software configure?
+// [x] UserConfig _blob.cfg has many things to be writable by PC, and to be attached to who need it
+// [ ] Multi host
+// [ ] HID over USB
+// [ ] ...
 
 
 

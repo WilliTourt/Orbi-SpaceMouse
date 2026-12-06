@@ -1,5 +1,7 @@
 #include "sys.h"
 
+#include "cfg_link.h"
+
 #include <cmath>
 
 #include "driver/gpio.h"
@@ -57,17 +59,7 @@ bool Sys::start() {
     // 2. lights
     if (!_led.begin(CFG_PIN_WS2812, CFG_WS2812_COUNT)) SYS_E("led: begin failed");
     else                                                  SYS_I("led: ok (%u leds)", CFG_WS2812_COUNT);
-    const UserConfig &uc = _cfg.get();
-    _led.setBasicBrightness(uc.led_enabled ? uc.led_brightness : 0);
-    _led.setGamma(uc.led_gamma);
-    _led.setWhiteBalance(uc.led_wb[0], uc.led_wb[1], uc.led_wb[2]);
-    _led.setPlainColor((uint8_t)(uc.led_color_plain >> 16),
-                       (uint8_t)(uc.led_color_plain >> 8),
-                       (uint8_t)(uc.led_color_plain));
-    _led.setUserEffect(Led::UserEffect{ static_cast<Led::UserEffect::Joystick>(
-        uc.led_joystick_effect <= (uint8_t)Led::UserEffect::Joystick::TiltFollowRainbow
-            ? uc.led_joystick_effect : 0) });
-    _led.setKeyFlash(uc.led_key_enabled, uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
+    applyUserConfig();
     _led.reactEvent(Led::SysEventEffect::Boot);
 
     // 3. power, so the rails and charging are known good
@@ -207,6 +199,50 @@ Led::SysStatusEffect Sys::_pickLedEffect(State s, uint8_t battery, bool usb, boo
 
 
 
+
+void Sys::applyUserConfig() {
+    const UserConfig &uc = _cfg.get();
+
+    _led.setBasicBrightness(uc.led_enabled ? uc.led_brightness : 0);
+    _led.setGamma(uc.led_gamma);
+    _led.setWhiteBalance(uc.led_wb[0], uc.led_wb[1], uc.led_wb[2]);
+    _led.setPlainColor((uint8_t)(uc.led_color_plain >> 16),
+                       (uint8_t)(uc.led_color_plain >> 8),
+                       (uint8_t)(uc.led_color_plain));
+    _led.setUserEffect(Led::UserEffect{ static_cast<Led::UserEffect::Joystick>(
+        uc.led_joystick_effect <= (uint8_t)Led::UserEffect::Joystick::TiltFollowRainbow
+            ? uc.led_joystick_effect : 0) });
+    _led.setKeyFlash(uc.led_key_enabled, uc.led_key_mask, uc.led_color_key, uc.led_key_flash_ms);
+}
+
+bool Sys::requestRecalibration() {
+    if (_joy_task == nullptr) return false;
+    if (_state == State::Pairing || _state == State::Fault) return false;
+
+    _enterState(State::Calibrating);
+    xTaskNotify(_joy_task, JOY_BIT_RECALIBRATE, eSetBits);
+    SYS_I("recalibration requested");
+    return true;
+}
+
+void Sys::openPairingWindow(uint16_t seconds) {
+    if (seconds == 0) seconds = 60;
+
+    _pairing_deadline_ms = now_ms() + (uint32_t)seconds * 1000;
+    _hid.beginPairing();
+    _enterState(State::Pairing);
+    SYS_I("pairing window opened for %us", (unsigned)seconds);
+}
+
+uint8_t Sys::pairingSecondsLeft() const {
+    if (_state != State::Pairing) return 0;
+
+    const int32_t left_ms = (int32_t)(_pairing_deadline_ms - now_ms());
+    if (left_ms <= 0) return 0;
+
+    const uint32_t seconds = (uint32_t)left_ms / 1000;
+    return (uint8_t)(seconds > 255 ? 255 : seconds);
+}
 
 void Sys::sysLoop() {
     Message msg = {};
@@ -400,6 +436,8 @@ void Sys::sysLoop() {
                 _pwr.clearEvents();
             }
         }
+
+        CFGLink::instance().update();
 
         const Led::SysStatusEffect effect =
             _pickLedEffect(_state, _pwr.getPercent(), _pwr.isUsbIn(),

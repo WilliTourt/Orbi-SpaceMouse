@@ -64,6 +64,12 @@ class Sys {
         Led& led()           { return _led; }
         Joystick& joystick() { return _joy; }
         HID& hid()           { return _hid; }
+
+        // used by the config link
+        void applyUserConfig();              // push the current config into the drivers
+        bool requestRecalibration();          // false when the device is busy
+        void openPairingWindow(uint16_t seconds);
+        uint8_t pairingSecondsLeft() const;
         PWR& pwr()           { return _pwr; }
 
         // task bodies, called by tasks.cpp
