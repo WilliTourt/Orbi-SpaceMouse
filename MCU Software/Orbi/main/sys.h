@@ -129,7 +129,8 @@ class Sys {
         static constexpr uint32_t HID_GAP_WARN_MS  = 20;    // a send gap larger than this would have alarm log
 #endif
 
-        uint32_t _joy_stats_at_ms = 0;
+        uint32_t _hid_period_ms    = 0; // report period in use, follows the link interval
+        uint32_t _joy_stats_at_ms  = 0;
         uint32_t _last_activity_ms = 0;         // last user activity timestamp
         uint32_t _pairing_deadline_ms = 0;
         uint32_t _unencrypted_timestamp_ms = 0; // link up but never encrypted

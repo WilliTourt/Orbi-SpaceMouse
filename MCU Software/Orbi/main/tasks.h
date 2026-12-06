@@ -23,7 +23,11 @@ constexpr UBaseType_t HID_PRIO = 2;
 constexpr uint32_t KEY_PERIOD_MS = 8;
 constexpr uint32_t JOY_PERIOD_MS = 4;
 constexpr uint32_t LED_PERIOD_MS = 25;
-constexpr uint32_t HID_PERIOD_MS = 5;
+// constexpr uint32_t HID_PERIOD_MS = 5;
+// HID_PERIOD_MS not used anymore. we change hid sending period by _hid.getLinkIntervalMs()
+
+constexpr uint32_t HID_IDLE_PERIOD_MS  = 100; // no link, nobody is listening so slow down
+constexpr uint32_t HID_PERIOD_DELAY_MS = 1;   // send a bit slower than the link interval so the stack queue stays empty
 
 
 // Events for messaging sys

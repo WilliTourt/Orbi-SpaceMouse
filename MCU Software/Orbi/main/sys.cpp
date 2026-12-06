@@ -704,6 +704,7 @@ void Sys::hidLoop() {
         }
 
         const bool sent_ok = _hid.send();
+        
 #if ORBI_DEBUGGING
         {
             const uint32_t tx_now = now_ms();
@@ -731,7 +732,7 @@ void Sys::hidLoop() {
                 if (_hid_tx_fail != 0 || _hid_tx_max_gap_ms > HID_GAP_WARN_MS) {
                     SYS_W("hid tx trouble: ok %u/s, fail %u/s, max gap %ums, period %ums",
                           (unsigned)_hid_tx_ok, (unsigned)_hid_tx_fail,
-                          (unsigned)_hid_tx_max_gap_ms, (unsigned)tasks::HID_PERIOD_MS);
+                          (unsigned)_hid_tx_max_gap_ms, (unsigned)_hid_period_ms);
                 }
                 _hid_tx_ok = 0;
                 _hid_tx_fail = 0;
@@ -751,6 +752,13 @@ void Sys::hidLoop() {
             }
         }
 
-        vTaskDelayUntil(&last, pdMS_TO_TICKS(tasks::HID_PERIOD_MS));
+        // pace the reports with the connection interval: sending faster than the
+        // link can carry only builds a queue and adds latency
+        const uint16_t interval_ms = _hid.getLinkIntervalMs();
+        _hid_period_ms = (interval_ms == 0)
+                         ? tasks::HID_IDLE_PERIOD_MS
+                         : (uint32_t)interval_ms + tasks::HID_PERIOD_DELAY_MS;
+
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(_hid_period_ms));
     }
 }
