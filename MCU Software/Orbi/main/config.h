@@ -67,12 +67,7 @@ struct UserConfig {
     float    joystick_deadzone_rad   = 0.0075f; // per axis rotation deadzone
     float    joystick_full_scale_mm  = 1.5f;    // push that maps to full hid travel
     float    joystick_full_scale_rad = 0.14f;   // tilt that maps to full hid travel
-    float    joystick_speed_mm_s     = 60.0f;   // velocity mode: mm/s at full scale
-    float    joystick_speed_rad_s    = 2.0f;    // velocity mode: rad/s at full scale
-    float    joystick_smoothing      = 0.0f;    // 0 = off, else low pass weight 0..1
     uint8_t  joystick_invert_mask    = 0x36;    // bit0..2 = xyz, bit3..5 = rx,ry,rz
-    uint8_t  joystick_output_mode    = 0;       // 0 = position, 1 = velocity
-    uint8_t  joystick_axis_map[6]    = { 0, 1, 2, 3, 4, 5 }; // out[i] = in[map[i]]
 
     // ---- rgb led ----
     bool     led_enabled         = true;
@@ -85,26 +80,26 @@ struct UserConfig {
     uint8_t  led_key_mask        = 3;        // bit0 left key, bit1 right key flash
     uint16_t led_key_flash_ms    = 500;      // how long the flash fades out
     uint32_t led_color_key       = 0xffffff; // 0xRRGGBB, the key flash colour
-    bool     led_status_led      = false;    // the 0603 on the board
+    bool     led_builtin_led      = false;    // the 0603 on the board
 
     // ---- hid link ----
     uint8_t  hid_transport       = 0;   // 0 = auto, 1 = ble only, 2 = usb only
-    uint16_t hid_report_hz       = 200; // report rate cap
-    char     hid_device_name[16] = "Orbi SpaceMouse";
+    char     hid_device_name[16] = "Orbi SpaceMouse"; // No \0
 
     // ---- behaviour ----
     uint16_t pairing_window_s        = 60;   // how long the pairing window stays open
     uint16_t link_encrypt_timeout_ms = 5000; // unencrypted link is dropped after this
 
     // ---- battery ----
-    uint8_t  pwr_low_percent      = 20;
-    uint8_t  pwr_critical_percent = 5;
-    uint16_t pwr_charge_ma        = 1400; // 300..1800, 100 mA steps
+    uint16_t pwr_charge_ma       = 1400; // 300..1800, 100 mA steps
 
     // ---- calibration, written back by Joystick::calibrate, PC only readable ----
     bool     calib_valid         = false;
-    float    calib_br[3]         = { 0.0f, 0.0f, 0.0f };
-    float    calib_pose_zero[6]  = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    float    calib_br[3]         = { 0.0f, 0.0f, 0.0f }; // TODO
+    float    calib_pose_zero[6]  = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }; // TODO
+
+    // ---- resv ----
+    // uint8_t reserved            = 0;
 };
 
 /**********************************************************************/
@@ -123,6 +118,8 @@ class Config {
         UserConfig&       get()       { return _blob.cfg; }
         const UserConfig& get() const { return _blob.cfg; }
 
+        static constexpr uint16_t CFG_VERSION = 7;
+
     private:
         // blob = magic + version + UserConfig
         struct Blob {
@@ -132,11 +129,9 @@ class Config {
             UserConfig cfg;
         } _blob;
 
+        static constexpr uint32_t CFG_MAGIC        = 0x4F524249; // ORBI
         static constexpr const char* NVS_NAMESPACE = "orbi";
         static constexpr const char* NVS_KEY       = "user_cfg";
-
-        static constexpr uint32_t CFG_MAGIC      = 0x4F524249; // ORBI
-        static constexpr uint16_t CFG_VERSION    = 6;
 
         bool _ready = false;
 };

@@ -101,18 +101,28 @@ bool HID::_beginBle() {
     _battery_subscribed = false;
     
     err |= esp_hid_gap_init(HIDD_BLE_MODE); // init protoclo stack
-    err |= esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_GENERIC, ADVERTISING_NAME); // set advertising packet content
+    // the name is user configurable, force termination in case the stored text
+    // filled the whole array
+    static char device_name[sizeof(UserConfig::hid_device_name) + 1];
+    if (_cfg != nullptr) {
+        memcpy(device_name, _cfg->hid_device_name, sizeof(_cfg->hid_device_name));
+        device_name[sizeof(_cfg->hid_device_name)] = '\0';
+    } else {
+        memcpy(device_name, ADVERTISING_NAME, sizeof(ADVERTISING_NAME));
+    }
+
+    err |= esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_GENERIC, device_name); // set advertising packet content
     // Just Works: the board has no passkey display and no keypad, so MITM is
     // off. LE Secure Connections stays on, the fuxking Windows needs it for HID.
     ble_hs_cfg.sm_sc      = 1;
     ble_hs_cfg.sm_mitm    = 0;
     ble_hs_cfg.sm_io_cap  = BLE_SM_IO_CAP_NO_IO;
     ble_hs_cfg.sm_bonding = 1;
-    ble_svc_gap_device_name_set(DEVICE_NAME);
+    ble_svc_gap_device_name_set(device_name);
     if (err != ESP_OK) return false;
 
     esp_hid_device_config_t cfg = {};
-    cfg.device_name = DEVICE_NAME;
+    cfg.device_name = device_name;
     cfg.manufacturer_name = MANUFACTURER_NAME;
     cfg.product_id = PRODUCT_ID;
     cfg.report_maps = &REPORT_MAPS;

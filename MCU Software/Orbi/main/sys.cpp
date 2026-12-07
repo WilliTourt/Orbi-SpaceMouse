@@ -63,7 +63,7 @@ bool Sys::start() {
     _led.reactEvent(Led::SysEventEffect::Boot);
 
     // 3. power, so the rails and charging are known good
-    if (!_pwr.begin(CFG_PIN_AXP_IRQ)) {
+    if (!_pwr.begin(CFG_PIN_AXP_IRQ, _cfg.get().pwr_charge_ma)) {
         SYS_E("pwr: begin failed");
     } else {
         SYS_I("pwr: ok, bat %umV %u%% usb=%d",
@@ -98,9 +98,9 @@ bool Sys::start() {
 
     // 6. host link, the transport follows usb in/out: see HID_BIT_USE_USB/BLE
     if (!_hid.begin(_cfg.get().hid_transport == 2 ? HID::TransType::Usb : HID::TransType::Ble)) {
-        SYS_E("hid: begin failed, transport=%u", (unsigned)_cfg.get().hid_transport);
+        SYS_E("hid begin failed, transport=%u", (unsigned)_cfg.get().hid_transport);
     } else {
-        SYS_I("hid: started, waiting for advertisement to begin");
+        SYS_I("hid started, waiting for advertisement to begin");
     }
 
     _sys_event_queue  = xQueueCreate(16, sizeof(Message));
@@ -359,7 +359,7 @@ void Sys::sysLoop() {
                         case tasks::KeyEvent::Both_Long:
                             SYS_I("received KeyEvent::Both_Long, entering pairing");
                             _hid.beginPairing();
-                            _pairing_deadline_ms = now_ms() + PAIRING_WINDOW_MS;
+                            _pairing_deadline_ms = now_ms() + (uint32_t)_cfg.get().pairing_window_s * 1000;
                             _enterState(State::Pairing);
                             break;
 
@@ -382,7 +382,7 @@ void Sys::sysLoop() {
             const uint32_t now = now_ms();
             if (_unencrypted_timestamp_ms == 0) {
                 _unencrypted_timestamp_ms = now;
-            } else if ((now - _unencrypted_timestamp_ms) > UNENCRYPTED_DROP_TIMEOUT_MS) {
+            } else if ((now - _unencrypted_timestamp_ms) > _cfg.get().link_encrypt_timeout_ms) {
                 SYS_W("link stayed unencrypted, dropping it");
                 _hid.disconnect();
                 _unencrypted_timestamp_ms = 0;
@@ -438,6 +438,10 @@ void Sys::sysLoop() {
         }
 
         CFGLink::instance().update();
+
+        // the board led follows the config and lights up only when
+        // the device is actually working
+        _led.setBuiltinLed(_cfg.get().led_builtin_led && _state == State::Running);
 
         const Led::SysStatusEffect effect =
             _pickLedEffect(_state, _pwr.getPercent(), _pwr.isUsbIn(),

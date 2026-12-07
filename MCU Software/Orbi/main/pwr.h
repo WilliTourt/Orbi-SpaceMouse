@@ -33,7 +33,7 @@ class PWR {
 
         PWR(uint8_t sda, uint8_t scl) : _pmu(sda, scl) {}
 
-        bool begin(uint8_t isr_pin);
+        bool begin(uint8_t isr_pin, uint16_t charge_ma);
         bool isReady() const { return _ok; }
 
         // Sample, filter and track the edges. Call about once a second

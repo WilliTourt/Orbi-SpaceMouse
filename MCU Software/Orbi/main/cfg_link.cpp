@@ -450,7 +450,9 @@ void CFGLink::update() {
 
     // negotiated connection interval, 0 when there is no link
     _status[14] = (uint8_t)sys.hid().getLinkIntervalMs();
-    _status[15] = 0; // reserved
+    // report period the device is actually using, so the PC can show the real
+    // rate instead of guessing
+    _status[15] = (uint8_t)sys.reportPeriodMs();
 
     // push it to whoever talked to us last, a failed notify just means nobody
     // subscribed and is ignored

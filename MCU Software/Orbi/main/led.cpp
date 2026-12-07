@@ -97,6 +97,13 @@ void Led::setBasicBrightness(uint8_t percent) {
     if (_strip) _strip->setBasicBrightness(_brightness);
 }
 
+void Led::setBuiltinLed(bool is_lit) {
+    if (is_lit == _builtin_lit) return;
+
+    _builtin_lit = is_lit;
+    _setBuiltinLed(is_lit);
+}
+
 void Led::setGamma(float gamma) {
     if (_strip) _strip->setGamma(gamma);
 }

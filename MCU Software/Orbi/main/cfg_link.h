@@ -97,7 +97,7 @@ class CFGLink {
         /*** Wire format ******************************************************/
 
         static constexpr uint32_t BLOB_MAGIC      = 0x4942524F; // 'ORBI' in little endian
-        static constexpr uint16_t BLOB_PROTOCOL_V = 1; // format version of the blob
+        static constexpr uint16_t BLOB_PROTOCOL_V = Config::CFG_VERSION - 6; // format version of the blob
         static constexpr uint16_t CHUNK_PREFIX    = 2; // every chunk starts with a uint16 offset
         static constexpr uint16_t STATUS_LEN      = 16;
 
@@ -106,11 +106,11 @@ class CFGLink {
             /* 2 */   uint16_t protocol_ver;
             /* 2 */   uint16_t payload_len;
 
-            /* 4 */   uint16_t reserved; // TODO: can be used for status code? R/W tester? anyway reserve this.
-            /* 132 */ uint8_t  user_cfg[sizeof(UserConfig)]; // main payload
+            /* 2 */   uint16_t reserved; // TODO: can be used for status code? R/W tester? anyway reserve this.
+            /* 108 */ uint8_t  user_cfg[sizeof(UserConfig)]; // main payload
 
             /* 2 */   uint16_t crc;
-            // TOTAL: 144 bytes
+            // TOTAL: 120 bytes
         } _blob;
 
         // attribute handles

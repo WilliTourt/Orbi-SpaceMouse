@@ -4,7 +4,7 @@
 // TODO: LP mode, RTC wakeup, deep sleep, etc.
 
 // set isr_pin to 0xFF to disable the interrupt
-bool PWR::begin(uint8_t isr_pin) {
+bool PWR::begin(uint8_t isr_pin, uint16_t charge_ma) {
     if (!_pmu.begin()) {
         _ok = false;
         return false;
@@ -16,7 +16,7 @@ bool PWR::begin(uint8_t isr_pin) {
     _pmu.powerDown(AXP202::PwrRail::LDO4);
 
     _pmu.setChargeTarget(AXP202::ChargeTarget::V4_20);
-    _pmu.setChargeCurrent(1400);
+    _pmu.setChargeCurrent(charge_ma);
     _pmu.setVbusCurrentLimit(AXP202::VbusCurrentLimit::Unlimited);
     _pmu.setVhold(AXP202::Vhold::V4_7);
     _pmu.setVoff(AXP202::Voff::V2_8);

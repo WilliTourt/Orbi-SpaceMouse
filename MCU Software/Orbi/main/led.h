@@ -104,6 +104,8 @@ class Led {
 
         void setBasicBrightness(uint8_t percent);
         void setGamma(float gamma);
+        // the single 0603 on the board, driven by config and device state
+        void setBuiltinLed(bool is_lit);
         void setWhiteBalance(uint8_t r, uint8_t g, uint8_t b);
         void setStatusEffect(SysStatusEffect effect);
         void setUserEffect(const UserEffect &user_effect);
@@ -134,7 +136,8 @@ class Led {
     private:
         void _fill(uint8_t index, uint8_t r, uint8_t g, uint8_t b);
         void _fillAll(uint8_t r, uint8_t g, uint8_t b);
-        void _setBuiltinLed(bool on); // extra single led on board
+        void _setBuiltinLed(bool is_lit); // extra single led on board
+        bool _builtin_lit = false;
 
         // tool to convert hsv to rgb
         void _hsvToRgb(uint8_t h, uint8_t s, uint8_t v, uint8_t &r, uint8_t &g, uint8_t &b);

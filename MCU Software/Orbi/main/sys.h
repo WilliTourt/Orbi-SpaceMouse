@@ -70,6 +70,8 @@ class Sys {
         bool requestRecalibration();          // false when the device is busy
         void openPairingWindow(uint16_t seconds);
         uint8_t pairingSecondsLeft() const;
+        // report period the hid loop is currently using, read only for the PC
+        uint16_t reportPeriodMs() const { return _hid_period_ms; }
         PWR& pwr()           { return _pwr; }
 
         // task bodies, called by tasks.cpp
@@ -129,7 +131,7 @@ class Sys {
         static constexpr uint32_t HID_GAP_WARN_MS  = 20;    // a send gap larger than this would have alarm log
 #endif
 
-        uint32_t _hid_period_ms    = 0; // report period in use, follows the link interval
+        uint16_t _hid_period_ms    = 0; // report period in use, follows the link interval
         uint32_t _joy_stats_at_ms  = 0;
         uint32_t _last_activity_ms = 0;         // last user activity timestamp
         uint32_t _pairing_deadline_ms = 0;
@@ -193,8 +195,6 @@ class Sys {
         static constexpr uint32_t LED_CHARGING_IDLE_MS    = 3000;
         static constexpr uint32_t KEY_BOTH_HOLD_MS        = 4000;
 
-        static constexpr uint32_t PAIRING_WINDOW_MS           = 60000;
-        static constexpr uint32_t UNENCRYPTED_DROP_TIMEOUT_MS = 5000;
 
         /********************************************************************/
 };
