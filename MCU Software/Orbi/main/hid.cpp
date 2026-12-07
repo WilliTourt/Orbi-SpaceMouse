@@ -216,11 +216,13 @@ bool HID::onGapConnect(uint16_t conn_handle) {
 
     if (ble_gap_conn_find(conn_handle, &desc) != 0) return true;
 
-    if (!_inst->_peerIsBonded(&desc.peer_id_addr)) return true;
+    // A host that still has keys here may be the one that just deleted the
+    // pairing on its side, so it is allowed to re pair
+    if (_inst->_peerIsBonded(&desc.peer_id_addr)) {
+        ESP_LOGI(TAG, "pairing window: bonded peer connects, letting it re-pair");
+    }
 
-    ESP_LOGW(TAG, "pairing window: refusing the already bonded peer");
-    _inst->_refused_peer = true;
-    return false;
+    return true;
 }
 
 void HID::onGapDisconnect() {
@@ -322,6 +324,9 @@ void HID::beginPairing() {
     ESP_LOGI(TAG, "pairing window open");
     _pairing_window = true;
 
+    // the old bond is kept, if nobody pairs during this window, the
+    // previous host should still works. A host that lost its keys is handled in the
+    // connect gate, where it is allowed to pair again.
     _connected          = false;
     _conn_encrypted     = false;
     _input_subscribed   = false;

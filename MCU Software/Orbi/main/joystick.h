@@ -28,7 +28,8 @@ class Joystick {
         // has to stay within CALIB_MAX_PP_MT
         static constexpr uint16_t CALIB_SAMPLES     = 500;
         static constexpr uint16_t CALIB_SAMPLE_GAP_MS = 2; // 500 * 2ms = 1s per window
-        static constexpr uint8_t  CALIB_TRIES         = 3; // give up after about 3s (if not steady)
+        // keep waiting while the device is not stable (maybe user just turned on the device and still holding it)
+        static constexpr uint8_t  CALIB_TRIES         = 30;
         static constexpr float CALIB_MAX_PP_MT = 1.0f;     // peak to peak over a window
 
         bool _sample(float out[9]);

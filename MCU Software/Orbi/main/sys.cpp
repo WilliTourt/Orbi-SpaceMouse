@@ -62,6 +62,7 @@ bool Sys::start() {
     applyUserConfig();
     _led.reactEvent(Led::SysEventEffect::Boot);
 
+    _enterState(State::SelfTest); // TODO: difference light between selftest and boot? 
     // 3. power, so the rails and charging are known good
     if (!_pwr.begin(CFG_PIN_AXP_IRQ, _cfg.get().pwr_charge_ma)) {
         SYS_E("pwr: begin failed");
@@ -76,35 +77,13 @@ bool Sys::start() {
     SYS_I("keys: done");
 
     // 5. calibrate right away, the stick is at rest on boot
-    _enterState(State::SelfTest); // TODO: difference light between selftest and boot? 
     if (!_joy.begin()) {
         SYS_E("joy: sensor init failed");
         _enterState(State::Fault);
     } else {
         SYS_I("joy: sensors ok");
+        // calibration runs in the joystick task to not block
         _enterState(State::Calibrating);
-        if (_joy.calibrate()) {
-            // store what calibration measured: the magnet strength is a health
-            // figure the PC can show TODO: PC software tells whether the hardware still matches?
-            float br[3] = {};
-            float zero[6] = {};
-            _joy.getCalibration(br, zero);
-
-            UserConfig &uc = _cfg.get();
-            memcpy(uc.calib_br, br, sizeof(br));
-            memcpy(uc.calib_pose_zero, zero, sizeof(zero));
-            uc.calib_valid = true;
-            _cfg.save();
-
-            SYS_I("joy calibrated: br %.1f/%.1f/%.1f, zero %.3f/%.3f/%.3f",
-                  (double)br[0], (double)br[1], (double)br[2],
-                  (double)zero[0], (double)zero[1], (double)zero[2]);
-
-            _enterState(State::Running);
-        } else {
-            SYS_E("joy calibration failed");
-            _enterState(State::Fault);
-        }
     }
 
     // 6. host link, the transport follows usb in/out: see HID_BIT_USE_USB/BLE
@@ -119,8 +98,6 @@ bool Sys::start() {
     _led_pose_queue   = xQueueCreate( 1, sizeof(Motion::Pose)); 
     _hid_bat_queue    = xQueueCreate( 4, sizeof(uint8_t));
     _led_syseff_queue = xQueueCreate( 1, sizeof(Led::SysStatusEffect));
-
-
     if (_sys_event_queue == nullptr || _hid_pose_queue == nullptr ||
         _led_pose_queue == nullptr || _hid_bat_queue == nullptr ||
         _led_syseff_queue == nullptr) {
@@ -137,6 +114,8 @@ bool Sys::start() {
         return false;
     }
     SYS_I("boot done, state %s", state_name(_state));
+
+    requestRecalibration(); // ask the joystick task to calibrate once it is running
     return true;
 }
 
@@ -232,7 +211,7 @@ bool Sys::requestRecalibration() {
 
     _enterState(State::Calibrating);
     xTaskNotify(_joy_task, JOY_BIT_RECALIBRATE, eSetBits);
-    SYS_I("recalibration requested");
+    SYS_I("calibration requested");
     return true;
 }
 
@@ -270,10 +249,7 @@ void Sys::sysLoop() {
                             if (_state == State::Pairing) break;
                             // a link alone is not a usable host, wait until it is
                             // encrypted, otherwise the state machine lies
-                            if (_hid.isEncrypted()) {
-                                if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
-                                if (_state != State::Running) _enterState(State::Running);
-                            }
+                            if (_hid.isEncrypted() && _led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
                             break;
 
                         case tasks::HidEvent::Encrypted:
@@ -281,9 +257,6 @@ void Sys::sysLoop() {
                             // a pairing window finishes in the slow loop below
                             if (_state == State::Pairing) break;
                             if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
-                            // only idling moves to running, a fault has to stay
-                            // visible, and the startup path owns its own states
-                            if (_state == State::Idle) _enterState(State::Running);
                             break;
 
                         case tasks::HidEvent::Disconnected:
@@ -318,10 +291,29 @@ void Sys::sysLoop() {
                             _last_activity_ms = now_ms();
                             break;
 
-                        case tasks::JoystickEvent::CalibOk:
+                        case tasks::JoystickEvent::CalibOk: {
                             SYS_I("joy calibrated");
-                            if (_state != State::Running) _enterState(State::Running);
+
+                            // keep what calibration measured: the magnet strength
+                            // is a health figure the PC can show
+                            float br[3] = {};
+                            float zero[6] = {};
+                            _joy.getCalibration(br, zero);
+
+                            UserConfig &uc = _cfg.get();
+                            memcpy(uc.calib_br, br, sizeof(br));
+                            memcpy(uc.calib_pose_zero, zero, sizeof(zero));
+                            uc.calib_valid = true;
+                            _cfg.save();
+
+                            SYS_I("joy br %.1f/%.1f/%.1f, zero %.3f/%.3f/%.3f",
+                                  (double)br[0], (double)br[1], (double)br[2],
+                                  (double)zero[0], (double)zero[1], (double)zero[2]);
+
+                            // usable only with a host, otherwise wait in idle
+                            _enterState(_hid.isEncrypted() ? State::Running : State::Idle);
                             break;
+                        }
 
                         case tasks::JoystickEvent::CalibFailed:
                             SYS_W("joy calibration failed");
