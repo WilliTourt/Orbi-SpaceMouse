@@ -122,6 +122,8 @@ class CFGLink {
         uint16_t _subscribed_conn  = 0xFFFF; //BLE_HS_CONN_HANDLE_NONE
 
         uint32_t _last_status_ms   = 0;
+        uint8_t  _last_cmd    = 0; // last command, reported when CMD_RESP is read
+        uint8_t  _last_result = 0; // and last command result
         uint8_t  _status[16]       = {};
 
         // receive buffer for CFG_WRITE, fed with offset+data chunks

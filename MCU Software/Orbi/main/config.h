@@ -102,6 +102,8 @@ struct UserConfig {
     // uint8_t reserved            = 0;
 };
 
+static_assert(sizeof(UserConfig) == 108, "UserConfig layout changed, bump CFG_VERSION and update the protocol ver");
+
 /**********************************************************************/
 
 

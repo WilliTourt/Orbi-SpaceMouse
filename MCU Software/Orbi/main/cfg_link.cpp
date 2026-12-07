@@ -195,6 +195,14 @@ int CFGLink::_notify(uint16_t conn_handle, uint16_t handle, const uint8_t *data,
 void CFGLink::_sendBlob(uint16_t conn_handle) {
     _lookupHandles();
 
+    // rebuild the snapshot from the live config, so a read right after a write
+    // returns the new values and the crc always matches the payload
+    _blob.magic        = BLOB_MAGIC;
+    _blob.protocol_ver = BLOB_PROTOCOL_V;
+    _blob.payload_len  = (uint16_t)sizeof(UserConfig);
+    std::memcpy(_blob.user_cfg, &Sys::instance().config().get(), sizeof(UserConfig));
+    _blob.crc = _crc16((const uint8_t *)&_blob, sizeof(TransBlob) - sizeof(uint16_t));
+
     const uint16_t mtu = ble_att_mtu(conn_handle);
     uint16_t chunk = (mtu > (3 + CHUNK_PREFIX)) ? (uint16_t)(mtu - 3 - CHUNK_PREFIX) : 18;
     if (chunk > sizeof(TransBlob)) chunk = (uint16_t)sizeof(TransBlob);
@@ -223,6 +231,8 @@ void CFGLink::_sendCmdResp(uint16_t conn_handle, Cmd cmd, CmdResp result) {
     _lookupHandles();
 
     const uint8_t resp[2] = { (uint8_t)cmd, (uint8_t)result };
+    _last_cmd    = resp[0];
+    _last_result = resp[1];
     _notify(conn_handle, _cmd_resp_handle, resp, sizeof(resp));
 }
 
@@ -254,6 +264,8 @@ bool CFGLink::_applyBlob() {
     std::memcpy(&Sys::instance().config().get(), incoming.user_cfg, sizeof(UserConfig));
     Sys::instance().config().save();
     Sys::instance().applyUserConfig();
+
+    _blob = incoming;
 
     ESP_LOGI(TAG, "config applied and saved");
     return true;
@@ -354,7 +366,7 @@ int CFGLink::accessCallback(uint16_t conn_handle, uint16_t attr,
                 }
 
                 case CharaID::CmdResp: {
-                    const uint8_t resp[2] = { 0, 0 };
+                    const uint8_t resp[2] = { self._last_cmd, self._last_result };
                     return os_mbuf_append(ctxt->om, resp, sizeof(resp)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
                 }
 
