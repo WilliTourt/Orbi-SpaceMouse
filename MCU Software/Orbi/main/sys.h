@@ -131,7 +131,7 @@ class Sys {
         static constexpr uint32_t HID_GAP_WARN_MS  = 20;    // a send gap larger than this would have alarm log
 #endif
 
-        uint16_t _hid_period_ms    = 0; // report period in use, follows the link interval
+        uint16_t _hid_period_ms    = tasks::HID_IDLE_PERIOD_MS; // report period in use
         uint32_t _joy_stats_at_ms  = 0;
         uint32_t _last_activity_ms = 0;         // last user activity timestamp
         uint32_t _pairing_deadline_ms = 0;

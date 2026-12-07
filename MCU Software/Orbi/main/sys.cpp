@@ -281,7 +281,9 @@ void Sys::sysLoop() {
                             // a pairing window finishes in the slow loop below
                             if (_state == State::Pairing) break;
                             if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
-                            if (_state != State::Running) _enterState(State::Running);
+                            // only idling moves to running, a fault has to stay
+                            // visible, and the startup path owns its own states
+                            if (_state == State::Idle) _enterState(State::Running);
                             break;
 
                         case tasks::HidEvent::Disconnected:
