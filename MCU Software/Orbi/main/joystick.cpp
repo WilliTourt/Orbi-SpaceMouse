@@ -1,6 +1,7 @@
 #include "joystick.h"
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -93,7 +94,7 @@ bool Joystick::calibrate() {
 bool Joystick::update() {
     if (!_sample(_b)) return false;
 
-    _motion.update(_b);
+    _motion.update(_b, (uint32_t)(esp_timer_get_time() / 1000));
     _pose = _motion.getPose();
     return true;
 }

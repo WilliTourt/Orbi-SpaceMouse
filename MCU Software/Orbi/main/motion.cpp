@@ -57,7 +57,10 @@ void Motion::calibrate(float b_stable_meas[9]) {
     field b_rest_predict[3]; // forward solver calculated resting vals
     for (int i = 0; i < 3; i++) rest_pose[i] = _getMagPose(i, zero);
 
-    for (int s = 0; s < 3; s++) _solveForward(s, rest_pose, b_rest_predict[s]);
+    for (int s = 0; s < 3; s++) {
+        if (MERGE_NEIGHBOUR_MAGNETS) _solveForward(s, rest_pose, b_rest_predict[s]);
+        else                         _solveForward(s, s, rest_pose[s], b_rest_predict[s]);
+    }
 
     for (int i = 0; i < 3; i++) {
         for (int k = 0; k < 3; k++) {
@@ -69,6 +72,9 @@ void Motion::calibrate(float b_stable_meas[9]) {
     // exactly zero by construction and there is no offset to estimate here
     _pose_zero = Pose();
     _joystick_pose = Pose();
+
+    _slowed = false;
+    _last_step = 0.0f;
 }
 
 void Motion::getCalibration(float br[3], float zero[6]) const {
@@ -77,7 +83,7 @@ void Motion::getCalibration(float br[3], float zero[6]) const {
 }
 
 
-void Motion::update(float b_meas[9]) {
+void Motion::update(float b_meas[9], uint32_t now_ms) {
     field b_meas_field[3];
     for (int i = 0; i < 3; i++) {
         b_meas_field[i][X] = b_meas[i * 3 + 0] - _b_bias[i][X];
@@ -85,20 +91,28 @@ void Motion::update(float b_meas[9]) {
         b_meas_field[i][Z] = b_meas[i * 3 + 2] - _b_bias[i][Z];
     }
 
-    // steady means the last check found nothing to solve, so only verify now and then
-    if (_steady && ((++_steady_ticks % STEADY_CHECK_EVERY) != 0)) return;
+    // while slowed down, one solve per SLOWDOWN_PERIOD_MS is enough
+    if (_slowed && (uint32_t)(now_ms - _last_solve_ms) < SLOWDOWN_PERIOD_MS) return;
 
     _last_residual = _residualOf(_joystick_pose, b_meas_field);
 
-    if (_last_residual < SKIP_RESIDUAL) {
-        _steady = true;
-        return;
-    }
-    _steady = false;
-
     Pose delta = Pose();
     _solveLM(b_meas_field, delta);
+
     for (int i = 0; i < 6; i++) ((float*)&_joystick_pose)[i] += ((float*)&delta)[i];
+
+    // how far this solve moved, the next sample only slows down when it settled
+    float step_max = 0.0f;
+    for (int i = 0; i < 6; i++) {
+        const float step_abs = fabsf(((float*)&delta)[i]);
+        if (step_abs > step_max) step_max = step_abs;
+    }
+    _last_step = step_max;
+    _last_solve_ms = now_ms;
+
+    // slow down when the reading is explained and the pose has
+    // settled, otherwise keep solving every sample
+    _slowed = (_last_residual < SLOWDOWN_RESIDUAL && _last_step < SLOWDOWN_STEP);
 }
 
 
@@ -373,15 +387,16 @@ float Motion::_residualOf(const Pose &pose, float b_meas[3][3]) {
 }
 
 void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
-    constexpr uint32_t MAX_ITERATIONS = 30;
+    constexpr uint32_t MAX_ITERATIONS = 9;
 
-    // the resting residual is about 4.5, a lower DEADZONE can never be reached
-    constexpr float    DEADZONE = SKIP_RESIDUAL - 0.5f;
+    // the resting residual is about 0.4, when moving, its about 1 ~ 3
+    // a lower DEADZONE can never be reached, DEADZONE must < SLOWDOWN_RESIDUAL
+    constexpr float    DEADZONE = 1.0f;
 
-    constexpr float    LAMBDA_DEFAULT = 0.007f;
+    constexpr float    LAMBDA_DEFAULT = 0.006f;
     constexpr float    LAMBDA_STEP = 3.0f;
-    constexpr float    LAMBDA_MAX = 100.0f;
-    constexpr float    LAMBDA_MIN = 0.002f;
+    constexpr float    LAMBDA_MAX = 30.0f;
+    constexpr float    LAMBDA_MIN = 0.0005f;
 
     constexpr float    MAX_STEP_MM = 1.0f;
     constexpr float    MAX_STEP_RAD = 0.05f;
@@ -512,7 +527,10 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
             }
             pose_changed = true;
         } else {
+            // a rejected step raises the damping, and once it is past the limit
+            // further iterations only burn time
             lambda *= LAMBDA_STEP;
+            if (lambda > LAMBDA_MAX) break;
             pose_changed = false;
         }
     }
@@ -521,4 +539,5 @@ void Motion::_solveLM(field b_meas[3], Pose &out_delta) {
     for (int i = 0; i < 6; i++) {
         ((float*)&out_delta)[i] = ((float*)&iter_pose)[i] - ((float*)&_joystick_pose)[i];
     }
+
 }

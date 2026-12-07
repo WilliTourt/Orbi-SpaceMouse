@@ -37,16 +37,20 @@ class Motion {
 
         // Takes single sample and runs the LM solver, moving
         // _joystick_pose towards the pose that fits the reading
-        void update(float b_meas[9]);
+        void update(float b_meas[9], uint32_t now_ms);
 
     private:
-        // if the current pose already explains the measurement, then idle to not burn the cpu
-        static constexpr float    SKIP_RESIDUAL     = 5.7f;
-        static constexpr uint32_t STEADY_CHECK_EVERY = 5; // while steady, verify every Nth sample
+        // below SLOWDOWN_RESIDUAL threshold means the reading is already explained
+        // and slow down the solver
+        static constexpr float    SLOWDOWN_RESIDUAL  = 1.5f;  // rest residual is about 0.4， moving 1 ~ 3
+        static constexpr float    SLOWDOWN_STEP      = 0.025f; // mm / rad per solve， resting is almost below 0.02
+        static constexpr uint32_t SLOWDOWN_PERIOD_MS = 400;   // 2.5 solves per second
+
         Pose     _pose_zero = {};   // the pose that counts as "stick at rest"
-        uint32_t _steady_ticks = 0;
-        bool     _steady = false;
-        float    _last_residual = 0.0f; // for the debug log only
+        uint32_t _last_solve_ms = 0;
+        bool     _slowed = false;
+        float    _last_residual = 0.0f;
+        float    _last_step = 0.0f;     // how far the last solve moved
 
         float _residualOf(const Pose &pose, float b_meas[3][3]);
 
@@ -57,7 +61,7 @@ class Motion {
 
         // the neighbouring magnet is about 29 mm away, their share of the field is very low
         // so not merging them for 3x faster LM solve
-        static constexpr bool MERGE_NEIGHBOUR_MAGNETS = false;
+        static constexpr bool MERGE_NEIGHBOUR_MAGNETS = true;
 
         struct Magnet {
             /*** Magnetic ***/
