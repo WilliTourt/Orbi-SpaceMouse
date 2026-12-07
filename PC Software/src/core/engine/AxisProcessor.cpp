@@ -39,7 +39,7 @@ void AxisProcessor::process(const OrbiFrame& in, float out[OrbiFrame::kAxisCount
         float v = clampf(float(in.axis[i]) / kMax, -1.0f, 1.0f);
 
         // 2. 死区
-        v = applyDeadzone(v, clampf(m_s.deadzone, 0.0f, 0.4f));
+        v = applyDeadzone(v, clampf(m_s.axisDeadzone[i] >= 0 ? m_s.axisDeadzone[i] : m_s.deadzone, 0.0f, 0.4f));
 
         // 3. 响应曲线（保号幂）
         const float curve = clampf(m_s.curve, 0.2f, 4.0f);

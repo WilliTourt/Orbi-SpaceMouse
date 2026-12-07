@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 #include <QString>
+#include <QKeySequence>
 #include <QVector>
 
 #include <atomic>
@@ -23,9 +24,11 @@ class QCheckBox;
 class QProcess;
 class GlView;
 class DevicePhoto;
+class AxisSelector;
+class QProgressBar;
+class QLineEdit;
+class QKeySequenceEdit;
 class QButtonGroup;
-class AxisBar;
-class CurveView;
 
 class MainWindow : public QMainWindow
 {
@@ -42,30 +45,45 @@ public:
     QPixmap screenshot();
 
 private:
-    struct PageInfo { QString title; QString subtitle; };
 
+    bool eventFilter(QObject* watched,QEvent* event) override;
+    QWidget* m_blankTarget=nullptr;
+    QPoint m_blankPress;
+    QPushButton* m_viewToggle=nullptr;
     QWidget* buildTopBar();
     QWidget* buildSidebar();
     QStackedWidget* m_workspace = nullptr;
     QWidget* buildContent();
-    QWidget* m_modeBar = nullptr;
-    QWidget* m_axisBar = nullptr;
     QStackedWidget* m_views = nullptr;
     DevicePhoto* m_keysPhoto = nullptr;
-    QWidget* buildDevicePage();
     QWidget* buildFeelPage();
-    QWidget* buildPlaceholderPage(const QString& title, const QString& desc);
-    QWidget* makeInfoChip(const QString& caption, const QString& value,
-                          const QString& unit, const QString& accent,
-                          QLabel** valueOut = nullptr);
     void goTo(int index);
     void refreshLabels();
     void applyTheme(bool dark);
     DevicePhoto* m_photo = nullptr;
     QWidget* m_panel = nullptr;
     QButtonGroup* m_actions = nullptr;
-    int m_assign[2] = {1,2};
+    int m_assign[3][2] = {};
+    int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
+    orbi::core::AxisSettings m_settings[3];
+    void activateProfile(int profile);
+    QWidget* buildSettings();
+    QWidget* buildAxisReset();
+    QWidget* m_header=nullptr;
+    bool m_managementLayout=false;
+    QWidget* configPage(bool lighting);
+    QWidget *m_sidebar=nullptr, *m_profiles=nullptr, *m_footer=nullptr;
+    QWidget *m_manage=nullptr, *m_light=nullptr, *m_preferences=nullptr;
+    QPushButton *m_back=nullptr, *m_gear=nullptr, *m_apply=nullptr;
+    QLabel *m_name=nullptr;
+    AxisSelector *m_selector=nullptr,*m_modelAxes=nullptr;
+    QLabel* m_batteryIcon=nullptr;
+    QLineEdit* m_search=nullptr;
+    QKeySequenceEdit* m_recorder=nullptr;
+    QKeySequence m_shortcuts[3][2];
+    QProgressBar* m_live=nullptr;
     int m_selected = -1;
+    bool m_connected=true;
 
     void connectDevice();
     void syncLighting(int generation);
@@ -78,31 +96,19 @@ private:
 
     QStackedWidget*       m_stack     = nullptr;
     QLabel*               m_pageTitle = nullptr;
-    QLabel*               m_pageSub   = nullptr;
     QVector<QPushButton*> m_nav;
-    QVector<PageInfo>     m_pages;
     GlView*               m_gl        = nullptr;
-    QVector<QLabel*>      m_axisValues;
-    bool                  m_axisActive[6] = {false, false, false, false, false, false};
-    float                 m_axisShown[6]  = {0, 0, 0, 0, 0, 0};
     QLabel*               m_linkLabel = nullptr;
     QLabel*               m_rateValue = nullptr;
     QLabel*               m_battText  = nullptr;
 
     // ---- 手感页 ----
-    CurveView*            m_curve        = nullptr;
-    QVector<QPushButton*> m_axisButtons;
     QSlider*              m_dzSlider     = nullptr;
-    QSlider*              m_curveSlider  = nullptr;
-    QSlider*              m_smoothSlider = nullptr;
     QSlider*              m_scaleSlider  = nullptr;
     QLabel*               m_dzValue      = nullptr;
-    QLabel*               m_curveValue   = nullptr;
-    QLabel*               m_smoothValue  = nullptr;
     QLabel*               m_scaleValue   = nullptr;
     QCheckBox*            m_reverseCheck = nullptr;
     int                   m_editAxis     = 0;
-    bool                  m_feelReady    = false;
 
     // 从控件读值写进处理链并存盘
     void applyFeel();
@@ -121,7 +127,6 @@ private:
     orbi::core::MappingEngine m_mapping;
     orbi::core::Profile       m_profile;
     orbi::core::AppWatcher    m_watcher;
-    QPushButton*              m_outputToggle = nullptr;
     QLabel*                   m_appLabel     = nullptr;
     qint64                    m_lastTick     = 0;
     qint64                    m_lastAppCheck = 0;

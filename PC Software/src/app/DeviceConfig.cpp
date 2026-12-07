@@ -192,10 +192,11 @@ struct Field {
     QByteArray displayed;
 };
 }
-void readDeviceBattery(QWidget* context,std::function<void(int)> received){
-    auto* watcher=new QFutureWatcher<int>(context);
-    QObject::connect(watcher,&QFutureWatcher<int>::finished,context,[watcher,received]{
-        received(watcher->result());
+void readDeviceBattery(QWidget* context,std::function<void(int,bool)> received){
+    auto* watcher=new QFutureWatcher<std::pair<int,bool>>(context);
+    QObject::connect(watcher,&QFutureWatcher<std::pair<int,bool>>::finished,context,[watcher,received]{
+        auto [percent,charging]=watcher->result();
+        received(percent,charging);
         watcher->deleteLater();
     });
     watcher->setFuture(QtConcurrent::run([]{
@@ -216,11 +217,19 @@ void readDeviceBattery(QWidget* context,std::function<void(int)> received){
                 auto result=level.Characteristics().GetAt(0).ReadValueAsync(BluetoothCacheMode::Uncached).get();
                 if(result.Status()==GattCommunicationStatus::Success && result.Value().Length()==1){
                     int percent=result.Value().data()[0];
-                    if(percent<=100)return percent;
+                    if(percent>100)continue;
+                    bool charging=false;
+                    auto states=config.Services().GetAt(0).GetCharacteristicsForUuidAsync(uuid(6)).get();
+                    if(states.Status()==GattCommunicationStatus::Success && states.Characteristics().Size()){
+                        auto snapshot=states.Characteristics().GetAt(0).ReadValueAsync(BluetoothCacheMode::Uncached).get();
+                        if(snapshot.Status()==GattCommunicationStatus::Success && snapshot.Value().Length()==16)
+                            charging=(snapshot.Value().data()[6]&2)!=0;
+                    }
+                    return std::pair{percent,charging};
                 }
             }
         } catch(const winrt::hresult_error&) {}
-        return -1;
+        return std::pair{-1,false};
     }));
 }
 
@@ -241,28 +250,34 @@ class ConfigPage final : public QWidget {
     QVector<Field> fields;
     QFutureWatcher<Result> watcher;
 public:
-    ConfigPage(QWidget* parent, ConfigReceived received) : QWidget(parent) {
+    ConfigPage(QWidget* parent, ConfigReceived received, bool lighting, QWidget* resetControls) : QWidget(parent) {
     auto* layout=new QVBoxLayout(this);
     auto* message=new QLabel("正在读取设备配置…");
     message->setWordWrap(true);
-    layout->addWidget(message);
+    layout->setContentsMargins(0,0,0,0);
     auto* tabs=new QScrollArea;
     tabs->setWidgetResizable(true);
     auto* sections=new QWidget;
     auto* column=new QVBoxLayout(sections);
-    column->setSpacing(16);
+    column->setSpacing(lighting?18:40);
+    column->setContentsMargins(0,20,12,22);
+    column->addWidget(message);
     tabs->setWidget(sections);
     layout->addWidget(tabs,1);
+    QList<QWidget*> deviceSections;
     auto page=[&](QString title){
         auto* body=new QWidget;
         auto* form=new QFormLayout(body);
-        form->setContentsMargins(20,18,20,18);
-        form->setVerticalSpacing(10);
+        form->setContentsMargins(0,0,0,0);
+        form->setHorizontalSpacing(lighting?12:30);
+        form->setVerticalSpacing(lighting?14:18);
         auto* heading=new QLabel(title);
-        heading->setObjectName("DeviceName");
-        form->insertRow(0,heading);
-        body->setObjectName("Card");
+        heading->setObjectName("SectionHeading");
+        if(lighting && title=="灯光")delete heading;else form->insertRow(0,heading);
+        body->setObjectName("ConfigSection");
         column->addWidget(body);
+        deviceSections.append(body);
+        body->setVisible(lighting == (title == "灯光"));
         return form;
     };
     auto* form=page("摇杆");
@@ -306,7 +321,7 @@ public:
         auto* b=new QPushButton;
         auto set=[b](QColor c){
             b->setText(c.name().toUpper());
-            b->setStyleSheet(QString("background:%1;color:%2;padding:5px;border-radius:4px")
+            b->setStyleSheet(QString("background:%1;color:%2;padding:8px 14px")
                 .arg(c.name(),c.lightness()>140?"black":"white"));
         };
         QObject::connect(b,&QPushButton::clicked,this,[this,b,set]{
@@ -322,6 +337,12 @@ public:
     decimal("位移满量程",8,.5,5,3," mm");
     decimal("旋转满量程",12,.05,.5,4," rad");
     flags("反向轴",16,{"X","Y","Z","Rx","Ry","Rz"});
+    if(resetControls){
+        auto* local=new QFormLayout;
+        local->setContentsMargins(0,0,0,0);
+        local->addRow("应用配置",resetControls);
+        column->addLayout(local);
+    }
     form=page("灯光");
     flags("灯环",17,{"启用"});
     numeric("亮度",18,1,1,100," %");
@@ -333,7 +354,7 @@ public:
     numeric("闪光时长",36,2,0,2000," ms");
     color("闪光颜色",40);
     flags("板载指示灯",44,{"启用"});
-    form=page("连接与电源");
+    form=page("连接");
     choice("HID 传输",45,{"自动","仅 BLE","仅 USB（当前固件未实现）"});
     auto* name=new QLineEdit;
     form->addRow("设备名称（重启生效）",name);
@@ -341,23 +362,25 @@ public:
         [name]{return name->text().toUtf8().leftJustified(16,0);}});
     auto* pairing=numeric("配对窗口",62,2,0,600," s");
     numeric("加密超时",64,2,500,30000," ms");
+    form=page("电源");
     auto* charge=numeric("充电电流",66,2,300,1800," mA",100);
-    form=page("状态与维护");
+    form=page("状态");
     auto* status=new QLabel;status->setWordWrap(true);
     status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     form->addRow(status);
+    form=page("维护");
     QList<QPushButton*> commands;
     const QStringList labels={"恢复出厂配置","保存当前设备配置","重新标定","打开配对窗口","清除蓝牙绑定","重启设备"};
-    for(const auto& label:labels){auto* b=new QPushButton(label);form->addRow(b);commands.append(b);}
+    for(const auto& label:labels){auto* b=new QPushButton(label);b->setObjectName("Command");form->addRow(b);commands.append(b);}
     auto* bottom=new QHBoxLayout;
     auto* refresh=new QPushButton("重新读取");
-    auto* save=new QPushButton("写入修改");
-    bottom->addStretch();bottom->addWidget(refresh);bottom->addWidget(save);layout->addLayout(bottom);
+    auto* save=new QPushButton("应用到设备");
+    bottom->addStretch();bottom->addWidget(refresh);bottom->addWidget(save);if(lighting)layout->addLayout(bottom);else column->addLayout(bottom);
 
     auto run=[=,this](Edits edits,QByteArray cmd){
         if(watcher.isRunning())return;
         pending=cmd;
-        tabs->setEnabled(false);refresh->setEnabled(false);save->setEnabled(false);
+        for(auto* group:deviceSections)group->setEnabled(false);refresh->setEnabled(false);save->setEnabled(false);
         message->setText(!cmd.isEmpty()?"正在发送设备命令…":edits.isEmpty()?"正在读取设备配置…":"正在写入并校验…");
         watcher.setFuture(QtConcurrent::run(exchange,id,edits,cmd));
     };
@@ -386,16 +409,16 @@ public:
             .arg(real(s.mid(10,4)),0,'f',2).arg(r.config[78]?"有效":"未标定",magnets.join(" / "),zero.join(" / ")));
         message->setText(QString("%1　·　固件 %2.%3.%4").arg(pending.isEmpty()?"已同步设备配置":"设备已确认命令")
             .arg(quint8(s[0])).arg(quint8(s[1])).arg(quint8(s[2])));
-        tabs->setEnabled(true);save->setEnabled(true);
+        for(auto* group:deviceSections)group->setEnabled(true);save->setEnabled(true);
     });
     auto dirty=[this]{return std::any_of(fields.begin(),fields.end(),[](const Field& f){return f.value()!=f.displayed;});};
     QObject::connect(refresh,&QPushButton::clicked,this,[=,this]{
-        if(tabs->isEnabled() && dirty() && QMessageBox::question(this,"重新读取","放弃尚未写入的修改？")!=QMessageBox::Yes)return;
+        if(save->isEnabled() && dirty() && QMessageBox::question(this,"重新读取","放弃尚未写入的修改？")!=QMessageBox::Yes)return;
         id.clear();run({},{});
     });
     QObject::connect(save,&QPushButton::clicked,this,[=,this]{
-        if(name->text().toUtf8().size()>16){message->setText("设备名称最多为 16 个 UTF-8 字节。");return;}
-        if(charge->value()%100!=0){message->setText("充电电流必须是 100 mA 的整数倍。");return;}
+        if(!lighting && name->text().toUtf8().size()>16){message->setText("设备名称最多为 16 个 UTF-8 字节。");return;}
+        if(!lighting && charge->value()%100!=0){message->setText("充电电流必须是 100 mA 的整数倍。");return;}
         Edits edits;
         for(const auto& f:fields)if(f.value()!=f.displayed)edits.insert(f.offset,f.value());
         if(edits.isEmpty()){message->setText("没有待写入的修改。");return;}
@@ -415,6 +438,6 @@ public:
     }
 };
 }
-QWidget* createDeviceConfig(QWidget* parent, ConfigReceived received){
-    return new ConfigPage(parent,std::move(received));
+QWidget* createDeviceConfig(QWidget* parent, ConfigReceived received, bool lighting, QWidget* resetControls){
+    return new ConfigPage(parent,std::move(received),lighting,resetControls);
 }

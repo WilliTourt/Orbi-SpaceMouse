@@ -1,3 +1,4 @@
+#include <QPainter>
 #include "GlView.h"
 
 #include <QOpenGLShaderProgram>
@@ -168,9 +169,67 @@ void modelLog(const char* s)
 
 }  // namespace
 
+class GuideLines final : public QWidget {
+public:
+    explicit GuideLines(QWidget* parent):QWidget(parent){setAttribute(Qt::WA_TransparentForMouseEvents);}
+    std::array<QLine,4> lines{};
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        for(const QLine& line:lines){
+            p.setPen(QPen(QColor("#859994"),1));p.drawLine(line);
+            p.setPen(QPen(Qt::white,1.5));p.setBrush(QColor("#126c69"));p.drawEllipse(line.p1(),4,4);
+        }
+    }
+};
+
+void GlView::setLabels(const QStringList& labels,int active){
+    for(int i=0;i<4;++i){
+        m_labels[i]->setText(labels[i]);m_labels[i]->setChecked(i==active);m_labels[i]->adjustSize();
+    }
+    update();
+}
+void GlView::setGuides(bool visible){
+    m_guides=visible;
+    m_leaders->setVisible(visible);
+    for(auto b:m_labels)b->setVisible(visible);
+    update();
+}
+void GlView::positionGuides(const QMatrix4x4& transform){
+    if(!m_guides || m_topView)return;
+    const QVector3D anchors[]={{0,1.12f,0},{1.39f,-.12f,0},{-1.39f,-.12f,0},{.48f,-.10f,.91f}};
+    auto* leaders=static_cast<GuideLines*>(m_leaders);
+    leaders->setGeometry(rect());
+    const auto oldLines=leaders->lines;
+    std::array<QRect,4> placed{};
+    for(int i=0;i<4;++i){
+        auto ndc=transform.map(i==0?m_joystickPose.map(anchors[i]):anchors[i]);
+        QPoint dot(qRound((1+ndc.x())*.5*width()),qRound((1-ndc.y())*.5*height()));
+        auto* b=m_labels[i];
+        const bool left=dot.x()<width()/2 || (i==3 && dot.x()<width()*.57);
+        int x=left?dot.x()-b->width()-26:dot.x()+26;
+        int y=dot.y()-b->height()/2+(i==0?-27:i==3?24:0);
+        QRect label(QPoint(qBound(0,x,qMax(0,width()-b->width())),qBound(0,y,qMax(0,height()-b->height()))),b->size());
+        for(int j=0;j<i;++j)if(label.intersects(placed[j]))label.moveTop(qBound(0,placed[j].bottom()+5,qMax(0,height()-b->height())));
+        placed[i]=label;b->move(label.topLeft());
+        leaders->lines[i]=QLine(dot,QPoint(left?label.right():label.left(),label.center().y()));
+    }
+    if(leaders->lines!=oldLines)leaders->update();
+}
+
 GlView::GlView(QWidget* parent)
     : QOpenGLWidget(parent)
 {
+    m_leaders=new GuideLines(this);
+    for(int i=0;i<4;++i){
+        auto* b=new QPushButton(this);
+        b->setObjectName("PartLabel");b->setCheckable(true);b->setCursor(Qt::PointingHandCursor);
+        m_labels[i]=b;
+        connect(b,&QPushButton::clicked,this,[this,i]{emit partClicked(i);});
+    }
+    setGuides(false);
+
     modelLog("GlView ctor: entered");
     setMinimumSize(360, 360);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -411,18 +470,33 @@ void GlView::paintGL()
         return;
 
     QMatrix4x4 proj;
-    proj.perspective(19.0f, float(width()) / float(qMax(1, height())), qMax(.2f,m_dist-4.5f), m_dist+8.f);
+    // Calibrated against the 1600 x 1200 product render at the initial orbit.
+    const float imageScale=.84f*std::min(width()/1600.f,height()/1200.f);
+    const float pixelsPerUnit=308.f*imageScale*(15.2f/m_dist);
+    const float originY=(height()-1200*imageScale)*.38f+622*imageScale;
+    proj.ortho(-width()/(2*pixelsPerUnit),width()/(2*pixelsPerUnit),
+               (originY-height())/pixelsPerUnit,originY/pixelsPerUnit,.1f,m_dist+8.f);
 
     QMatrix4x4 view;
-    const float yawR   = qDegreesToRadians(m_topView ? 0.f : m_yaw);
-    const float pitchR = qDegreesToRadians(m_topView ? 89.9f : m_pitch);
+    const float yawR   = qDegreesToRadians(m_topView ? 45.f : m_yaw);
+    const float pitchR = qDegreesToRadians(m_topView ? 50.f : m_pitch);
     const QVector3D eye(m_dist * std::cos(pitchR) * std::sin(yawR),
                         m_dist * std::sin(pitchR),
                         m_dist * std::cos(pitchR) * std::cos(yawR));
-    view.lookAt(eye, QVector3D(0, 0, 0), QVector3D(0, 1, 0));
+    QVector3D target;
+    if(m_topView){
+        target=QVector3D(0,.68f,0);
+        const float pixelsPerUnit=173.f*.95f*std::min(width()/960.f,height()/840.f);
+        const float halfW=width()/(2*pixelsPerUnit),halfH=height()/(2*pixelsPerUnit);
+        const float offset=30.f/173.f;
+        proj.setToIdentity();
+        proj.ortho(-halfW,halfW,-halfH-offset,halfH-offset,.1f,m_dist+8.f);
+    }
+    view.lookAt(eye+target,target,QVector3D(0,1,0));
 
     QMatrix4x4 model;
     model.rotate(m_spinAngle, 0, 1, 0);
+    if(!m_picking)positionGuides(proj*view*model);
     const QMatrix3x3 normalMat = model.normalMatrix();
 
     m_prog->bind();
@@ -480,7 +554,10 @@ void GlView::paintGL()
             if (i == 0) m_prog->setUniformValue("uPart", neutral);
             first+=m_counts[i];
         }
-        if (!m_picking) {
+        if(m_picking){
+            m_prog->setUniformValue("uPick",6);
+            glDrawArrays(GL_TRIANGLES,diffuserStart,m_counts[diffuser]);
+        } else {
             glEnable(GL_BLEND);
             glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
             glDepthMask(GL_FALSE);
@@ -553,6 +630,8 @@ void GlView::mouseReleaseEvent(QMouseEvent* e)
             paintGL();
             doneCurrent();
             if(rgba[0]>=1 && rgba[0]<=3) emit partClicked(rgba[0]-1);
+            else if(rgba[0]==6)emit partClicked(3);
+            else if(rgba[0]==0)emit backgroundClicked();
         }
         m_dragging = false;
         setCursor(Qt::OpenHandCursor);

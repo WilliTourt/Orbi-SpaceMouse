@@ -12,8 +12,8 @@
 class ProfileStore
 {
 public:
-    static QString path();
+    static QString path(int profile = 0);
 
-    static bool load(orbi::core::AxisSettings& out);
-    static bool save(const orbi::core::AxisSettings& s);
+    static bool load(orbi::core::AxisSettings& out, int profile = 0);
+    static bool save(const orbi::core::AxisSettings& s, int profile = 0);
 };

@@ -5,6 +5,8 @@
 #include <QMatrix4x4>
 #include <QVector3D>
 #include <QPoint>
+#include <QPushButton>
+#include <array>
 
 #include "StlModel.h"
 #include "device/OrbiFrame.h"
@@ -30,9 +32,12 @@ public:
     void setTopView(bool on) { m_topView=on; update(); }
     void setDark(bool dark) { m_dark = dark; update(); }
     void setInteriorVisible(bool visible) { m_interiorVisible = visible; update(); }
+    void setGuides(bool visible);
+    void setLabels(const QStringList& labels,int active);
     void setAutoSpin(bool on);
 
 signals:
+    void backgroundClicked();
     void partClicked(int part);
 protected:
     void initializeGL() override;
@@ -45,6 +50,10 @@ protected:
     void wheelEvent(QWheelEvent* e) override;
 
 private:
+    std::array<QPushButton*,4> m_labels{};
+    QWidget* m_leaders=nullptr;
+    bool m_guides=false;
+    void positionGuides(const QMatrix4x4& transform);
     void buildCube();
     bool buildModel();
 
@@ -71,7 +80,7 @@ private:
     bool                       m_haveModel  = false;
 
     // 相机（轨道）
-    float m_yaw   = 32.0f;
+    float m_yaw   = 30.8f;
     float m_pitch = 26.0f;
     float m_dist  = 15.2f;
 

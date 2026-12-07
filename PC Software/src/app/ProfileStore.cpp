@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,7 +14,7 @@ constexpr int kAxisCount = orbi::core::OrbiFrame::kAxisCount;
 
 }  // namespace
 
-QString ProfileStore::path()
+QString ProfileStore::path(int profile)
 {
     QString base = qEnvironmentVariable("APPDATA");
     if (base.isEmpty())
@@ -21,12 +22,12 @@ QString ProfileStore::path()
 
     const QString dir = base + QStringLiteral("/Orbi");
     QDir().mkpath(dir);
-    return dir + QStringLiteral("/feel.json");
+    return dir + QStringList{"/feel.json","/feel-solidworks.json","/feel-blender.json"}.at(profile);
 }
 
-bool ProfileStore::load(orbi::core::AxisSettings& out)
+bool ProfileStore::load(orbi::core::AxisSettings& out, int profile)
 {
-    QFile f(path());
+    QFile f(path(profile));
     if (!f.open(QIODevice::ReadOnly))
         return false;
 
@@ -49,11 +50,14 @@ bool ProfileStore::load(orbi::core::AxisSettings& out)
     for (int i = 0; i < kAxisCount && i < rev.size(); ++i)
         s.reversed[i] = rev.at(i).toBool(s.reversed[i]);
 
+    const auto zones = o.value("axisDeadzone").toArray();
+    for (int i=0; i<kAxisCount && i<zones.size(); ++i)
+        s.axisDeadzone[i] = float(zones[i].toDouble(-1));
     out = s;
     return true;
 }
 
-bool ProfileStore::save(const orbi::core::AxisSettings& s)
+bool ProfileStore::save(const orbi::core::AxisSettings& s, int profile)
 {
     QJsonObject o;
     o.insert(QStringLiteral("schema"), 1);
@@ -61,6 +65,9 @@ bool ProfileStore::save(const orbi::core::AxisSettings& s)
     o.insert(QStringLiteral("curve"), double(s.curve));
     o.insert(QStringLiteral("smooth"), double(s.smooth));
 
+    QJsonArray zones;
+    for (float zone : s.axisDeadzone) zones.append(zone);
+    o.insert("axisDeadzone", zones);
     QJsonArray scale;
     for (int i = 0; i < kAxisCount; ++i)
         scale.append(double(s.scale[i]));
@@ -71,10 +78,10 @@ bool ProfileStore::save(const orbi::core::AxisSettings& s)
         rev.append(s.reversed[i]);
     o.insert(QStringLiteral("reversed"), rev);
 
-    QFile f(path());
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    QSaveFile f(path(profile));
+    if (!f.open(QIODevice::WriteOnly))
         return false;
 
-    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-    return true;
+    const auto data = QJsonDocument(o).toJson(QJsonDocument::Indented);
+    return f.write(data) == data.size() && f.commit();
 }

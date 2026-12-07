@@ -4,6 +4,7 @@
 <file>art/device.png</file>
 <file>art/device-dark.png</file>
 <file>art/side-keys.png</file>
+<file>art/joystick-axes.png</file>
 <file>art/mask.png</file>
 <file>art/part0.mesh</file>
 <file>art/part1.mesh</file>
@@ -14,4 +15,10 @@
 <file>art/part6.mesh</file>
 <file>art/internal.json</file>
 <file>art/internal.meshz</file>
+<file>art/settings.svg</file>
+<file>art/battery.svg</file>
+<file>art/charging.svg</file>
+<file>art/cube.svg</file>
+<file>art/photo.svg</file>
+<file>art/check.svg</file>
 </qresource></RCC>

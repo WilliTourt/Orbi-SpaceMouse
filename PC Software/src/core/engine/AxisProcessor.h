@@ -8,6 +8,7 @@ namespace orbi::core {
 struct AxisSettings
 {
     float deadzone  = 0.02f;   // 0 .. 0.4
+    float axisDeadzone[6] = {-1,-1,-1,-1,-1,-1};
     float curve     = 1.00f;   // 0.5 .. 3.0，1.0 = 线性
     float scale[OrbiFrame::kAxisCount]    = {1, 1, 1, 1, 1, 1};
     bool  reversed[OrbiFrame::kAxisCount] = {false, false, false, false, false, false};

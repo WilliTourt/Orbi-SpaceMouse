@@ -11,16 +11,29 @@ public:
     std::function<void(int)> selected;
     explicit DevicePhoto(bool sideKeys=false) : keys(sideKeys) {
         if(keys)photo=QPixmap(":/art/side-keys.png");
+        silhouette=photo.toImage();
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-        for (int i=0;i<3;++i) {
+        for (int i=0;i<4;++i) {
             auto* b=new QPushButton(this);
             buttons[i]=b;
-            b->setVisible(keys && i>0);
+            b->setVisible(!keys || i==1 || i==2);
             b->setCheckable(true);
             b->setCursor(Qt::PointingHandCursor);
             b->setObjectName("PartLabel");
             connect(b,&QPushButton::clicked,this,[this,i]{selected(i);});
         }
+    }
+    void setConnected(bool connected) {
+        online=connected;
+        for(int i=0;i<4;++i)buttons[i]->setVisible(connected && (!keys || i==1 || i==2));
+        update();
+    }
+    bool backgroundAt(const QPoint& pos) const {
+        auto r=frame();
+        if(!r.contains(pos))return true;
+        const QPoint d=pos-r.topLeft();
+        const auto c=silhouette.pixelColor(d.x()*silhouette.width()/r.width(),d.y()*silhouette.height()/r.height());
+        return c.alpha()<120 || c.lightness()>180;
     }
     void setDark(bool dark) {
         if(keys)return;
@@ -28,7 +41,7 @@ public:
         update();
     }
     void setLabels(const QStringList& names,int active) {
-        for(int i=0;i<3;++i){
+        for(int i=0;i<4;++i){
             buttons[i]->setText(names[i]);
             buttons[i]->setChecked(i==active);
             buttons[i]->adjustSize();
@@ -41,20 +54,21 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+        p.setOpacity(online ? 1. : .32);
         p.drawPixmap(frame(),photo,photo.rect());
-        for(int i=0;i<3;++i){
-            if(!keys || i==0)continue;
+        for(int i=0;i<4;++i){
+            if(buttons[i]->isHidden())continue;
             QPoint dot=anchor(i);
             p.setPen(QPen(QColor("#a09baa"),1.5));
             p.drawLine(dot,buttons[i]->geometry().center());
             p.setPen(QPen(Qt::white,2));
-            p.setBrush(QColor("#7355b7"));
+            p.setBrush(QColor("#126c69"));
             p.drawEllipse(dot,5,5);
         }
     }
     void mouseReleaseEvent(QMouseEvent* e) override {
         auto r=frame();
-        if(e->button()!=Qt::LeftButton || !r.contains(e->pos()) || mask.isNull())return;
+        if(!online || e->button()!=Qt::LeftButton || !r.contains(e->pos()) || mask.isNull())return;
         QPoint d=e->pos()-r.topLeft();
         if(keys){
             for(int i=1;i<=2;++i){
@@ -72,21 +86,23 @@ private:
         return QRect(QPoint((width()-sz.width())/2,int((height()-sz.height())*.38)),sz);
     }
     QPoint anchor(int i) const {
-        static const QPointF xy[]={{.51,.30},{.715,.64},{.254,.487}};
+        static const QPointF xy[]={{.51,.30},{.715,.64},{.254,.487},{.49,.605}};
         auto r=frame();
         if(keys)return r.topLeft()+QPoint((i==1?.79:.21)*r.width(),.50*r.height());
         return r.topLeft()+QPoint(xy[i].x()*r.width(),xy[i].y()*r.height());
     }
     void positionLabels(){
-        for(int i=0;i<3;++i){
+        for(int i=0;i<4;++i){
             auto* b=buttons[i];
             auto a=anchor(i);
-            int x=i==2?a.x()-b->width()-24:a.x()+24;
+            int x=(i==2 || i==3)?a.x()-b->width()-24:a.x()+24;
             b->move(qBound(0,x,qMax(0,width()-b->width())),qBound(0,a.y()-(i==0?65:18),qMax(0,height()-b->height())));
         }
     }
     bool keys;
+    bool online=true;
     QPixmap photo{":/art/device.png"};
+    QImage silhouette;
     QImage mask{":/art/mask.png"};
-    std::array<QPushButton*,3> buttons{};
+    std::array<QPushButton*,4> buttons{};
 };

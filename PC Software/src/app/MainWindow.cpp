@@ -1,5 +1,13 @@
 #include "MainWindow.h"
 #include "DeviceConfig.h"
+#include "AxisSelector.h"
+#include <QGridLayout>
+#include <QProgressBar>
+#include <QLineEdit>
+#include <QKeySequenceEdit>
+#include <QComboBox>
+#include <QMessageBox>
+#include <QShortcut>
 #include <QtEndian>
 #include <bit>
 #include <QColor>
@@ -43,10 +51,36 @@ namespace oc = orbi::core;
 
 namespace {
 const QStringList& actionNames() {
-    static const QStringList names={"无动作","鼠标左键","鼠标右键","鼠标中键","Esc","退格","撤销"};
+    static const QStringList names={"无动作","鼠标左键","鼠标右键","鼠标中键","Esc","退格","撤销","自定义快捷键"};
     return names;
 }
-oc::Action buttonAction(int id) {
+oc::KeyStroke shortcutStroke(const QKeySequence& sequence){
+    if(sequence.isEmpty())return {};
+    const auto chord=sequence[0];
+    const int key=chord.key();
+    int usage=0;
+    if(key>=Qt::Key_A && key<=Qt::Key_Z)usage=4+key-Qt::Key_A;
+    else if(key>=Qt::Key_1 && key<=Qt::Key_9)usage=0x1e+key-Qt::Key_1;
+    else if(key==Qt::Key_0)usage=0x27;
+    else if(key>=Qt::Key_F1 && key<=Qt::Key_F12)usage=0x3a+key-Qt::Key_F1;
+    else {
+        static const QMap<int,int> keys={{Qt::Key_Escape,0x29},{Qt::Key_Return,0x28},{Qt::Key_Enter,0x28},
+            {Qt::Key_Tab,0x2b},{Qt::Key_Space,0x2c},{Qt::Key_Backspace,0x2a},{Qt::Key_Insert,0x49},
+            {Qt::Key_Home,0x4a},{Qt::Key_PageUp,0x4b},{Qt::Key_Delete,0x4c},{Qt::Key_End,0x4d},
+            {Qt::Key_PageDown,0x4e},{Qt::Key_Right,0x4f},{Qt::Key_Left,0x50},{Qt::Key_Down,0x51},{Qt::Key_Up,0x52}};
+        usage=keys.value(key);
+    }
+    const auto mods=chord.keyboardModifiers();
+    const int mask=(mods.testFlag(Qt::ControlModifier)?oc::ModCtrl:0) |
+        (mods.testFlag(Qt::AltModifier)?oc::ModAlt:0) |
+        (mods.testFlag(Qt::ShiftModifier)?oc::ModShift:0) |
+        (mods.testFlag(Qt::MetaModifier)?oc::ModWin:0);
+    return {quint16(usage),false,quint8(mask)};
+}
+QString buttonPath(int profile,int key){
+    return profile ? QString("profiles/%1/buttons/%2").arg(profile).arg(key) : QString("buttons/%1").arg(key);
+}
+oc::Action buttonAction(int id,const QKeySequence& shortcut) {
     oc::Action a;
     if(id>=1 && id<=3){
         a.type=oc::ActionType::MouseClick;
@@ -57,6 +91,7 @@ oc::Action buttonAction(int id) {
         if(id==5) a.key={oc::scancode::Backspace};
         if(id==6) a.key={oc::scancode::Z,false,oc::ModCtrl};
     }
+    if(id==7){a.type=oc::ActionType::Key;a.key=shortcutStroke(shortcut);}
     return a;
 }
 }
@@ -64,60 +99,85 @@ oc::Action buttonAction(int id) {
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
 {
-    m_pages = {{"设备总览",{}},{"摇杆手感",{}},{"侧键 A",{}},{"侧键 B",{}}};
-    for(int i=0;i<2;++i)
-        m_assign[i]=qBound(0,QSettings().value(QString("buttons/%1").arg(i),i+1).toInt(),6);
-
-    setWindowTitle(QStringLiteral("Orbi Studio"));
-    resize(1200, 780);
-    setMinimumSize(960, 640);
-
-    auto* root = new QWidget;
-    root->setObjectName(QStringLiteral("Root"));
-
-    auto* v = new QVBoxLayout(root);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(0);
-
-    v->addWidget(buildTopBar(), 0);
-
-    auto* body = new QHBoxLayout;
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(0);
-    body->addWidget(buildSidebar(), 0);
-    m_workspace = new QStackedWidget;
+    setWindowTitle("Orbi Studio");
+    resize(1200,728);
+    setMinimumSize(900,560);
+    auto* root=new QWidget;
+    root->setObjectName("Root");
+    auto* grid=new QGridLayout(root);
+    grid->setContentsMargins(0,0,0,0);
+    grid->setSpacing(0);
+    m_header=buildTopBar();
+    grid->addWidget(m_header,0,0,1,3);
+    m_sidebar=buildSidebar();
+    grid->addWidget(m_sidebar,1,0);
+    m_workspace=new QStackedWidget;
     m_workspace->addWidget(buildContent());
-    body->addWidget(m_workspace, 1);
-    v->addLayout(body, 1);
-
+    grid->addWidget(m_workspace,1,1);
+    grid->addWidget(m_panel,1,2,2,1);
+    grid->setColumnStretch(1,1);
+    grid->setRowStretch(1,1);
+    m_footer=new QWidget;
+    auto* foot=new QHBoxLayout(m_footer);
+    foot->setContentsMargins(28,10,24,16);
+    auto* badge=new QWidget;
+    badge->setObjectName("StatusBadge");
+    auto* status=new QHBoxLayout(badge);
+    status->setContentsMargins(10,7,10,7);
+    m_battText=new QLabel("电量 —");
+    m_linkLabel=new QLabel;
+    status->addWidget(m_battText);
+    m_batteryIcon=new QLabel;
+    m_batteryIcon->setPixmap(QIcon(":/art/battery.svg").pixmap(14,20));
+    status->addWidget(m_batteryIcon);
+    status->addWidget(m_linkLabel);
+    foot->addWidget(badge);
+    foot->addStretch();
+    m_gear=new QPushButton;
+    m_gear->setIcon(QIcon(":/art/settings.svg"));
+    m_gear->setIconSize(QSize(25,25));
+    m_gear->setFixedSize(40,40);
+    m_gear->setAccessibleName("软件设置");
+    m_gear->setToolTip("OrbiStudio 设置");
+    m_gear->setObjectName("Gear");
+    connect(m_gear,&QPushButton::clicked,this,[this]{m_returnPage=m_page;goTo(6);});
+    foot->addWidget(m_gear);
+    grid->addWidget(m_footer,2,0,1,2);
+    m_preferences=buildSettings();
+    m_workspace->addWidget(m_preferences);
     setCentralWidget(root);
     applyTheme(QSettings().value("view/dark",false).toBool());
+    connect(new QShortcut(QKeySequence(Qt::Key_Escape),this),&QShortcut::activated,this,[this]{if(m_back->isVisible())m_back->click();});
 
-    goTo(0);
-
-    // ---- 默认配置：通用鼠标 ----
-    m_profile = oc::profiles::mouseWheel();
-    for(int i=0;i<2;++i) m_profile.buttons[i]=buttonAction(m_assign[i]);
-    m_mapping.setProfile(&m_profile);
-    {
-        oc::AxisSettings as;
-        as.curve    = m_profile.responseCurve;
-        as.deadzone = m_profile.deadzone;
-        as.smooth   = m_profile.smooth;
-        for (int i = 0; i < oc::OrbiFrame::kAxisCount; ++i) {
-            as.scale[i]    = m_profile.axisScale[i];
-            as.reversed[i] = m_profile.axisReversed[i];
+    m_profile=oc::profiles::mouseWheel();
+    for(int profile=0;profile<3;++profile){
+        auto& settings=m_settings[profile];
+        settings.deadzone=m_profile.deadzone;
+        settings.smooth=m_profile.smooth;
+        settings.curve=m_profile.responseCurve;
+        ProfileStore::load(settings,profile);
+        for(int key=0;key<2;++key){
+            const auto path=buttonPath(profile,key);
+            m_shortcuts[profile][key]=QKeySequence::fromString(QSettings().value(path+"/shortcut").toString());
+            m_assign[profile][key]=qBound(0,QSettings().value(path,key+1).toInt(),7);
         }
-        m_axis.setSettings(as);
     }
-
-    // ---- 用户上次调好的手感（没有就用默认）----
-    {
-        oc::AxisSettings as = m_axis.settings();
-        if (ProfileStore::load(as))
-            m_axis.setSettings(as);
-    }
-    refreshFeelControls();
+    activateProfile(0);
+    goTo(0);
+    qApp->installEventFilter(this);
+    auto updateBattery=[this]{
+        if(!m_hasFrame)return;
+        readDeviceBattery(this,[this](int percent,bool charging){
+            if(!m_hasFrame)return;
+            m_battText->setText(percent<0 ? "电量 —" : QString("%1%").arg(percent));
+            m_batteryIcon->setPixmap(QIcon(charging?":/art/charging.svg":":/art/battery.svg").pixmap(14,20));
+            m_battText->setStyleSheet(QString("font-weight:600;color:%1").arg(charging?"#298351":percent<0?"#84898a":percent<=10?"#ce4846":percent<=25?"#b86c20":"#298351"));
+        });
+    };
+    auto* batteryTimer=new QTimer(this);
+    connect(batteryTimer,&QTimer::timeout,this,updateBattery);
+    batteryTimer->start(60000);
+    QTimer::singleShot(3500,this,updateBattery);
 
     // ---- 设备与刷新 ----
     m_shared.open();          // 给插件读的共享内存
@@ -197,6 +257,7 @@ void MainWindow::connectDevice()
                 m_hasFrame = false;
                 m_battText->setText("电量 —");
                 m_axis.reset();
+                m_live->setValue(0);
                 m_mapping.processButtons(0);
                 if (m_gl) m_gl->setJoystickPose({});
                 if (m_shared.isOpen()) m_shared.publish(oc::OrbiSharedState{});
@@ -294,30 +355,8 @@ void MainWindow::onTick()
             m_gl->setJoystickPose(f);
         }
 
-        for (int i = 0; i < m_axisValues.size() && i < oc::OrbiFrame::kAxisCount; ++i) {
-            const float v = m_axisOut[i];
-
-            // 只有显示值真的变了才改文字；只有"亮/暗"状态翻转才改样式表。
-            // setStyleSheet 会触发整个控件的样式重算，每帧调六次足够把界面拖垮。
-            if (std::fabs(v - m_axisShown[i]) > 0.004f || (v == 0.0f && m_axisShown[i] != 0.0f)) {
-                m_axisShown[i] = v;
-                m_axisValues[i]->setText(QString::number(v, 'f', 2));
-            }
-
-            const bool active = std::fabs(v) > 0.02f;
-            if (active != m_axisActive[i]) {
-                m_axisActive[i] = active;
-                m_axisValues[i]->setStyleSheet(
-                    QStringLiteral("color:%1;font-size:16px;font-weight:600;")
-                        .arg(active ? QString::fromLatin1(kAccent) : QString::fromLatin1(kText)));
-            }
-        }
-
-        // 手感页的曲线游标：画「现在推的力度」落在哪
-        if (m_curve && m_editAxis >= 0 && m_editAxis < oc::OrbiFrame::kAxisCount) {
-            const float raw = float(f.axis[m_editAxis]) / float(oc::OrbiFrame::kLogicalMax);
-            m_curve->setLive(raw, m_axisOut[m_editAxis]);
-        }
+        if(m_page==1 && m_editAxis>=0)
+            m_live->setValue(qRound(100.f*f.axis[m_editAxis]/oc::OrbiFrame::kLogicalMax));
 
         // 输出到系统（开关关着时内部直接返回）
         m_mapping.processAxes(m_axisOut, dt);
@@ -349,6 +388,8 @@ void MainWindow::onTick()
     if (nowMs - m_lastAppCheck >= 500) {
         m_lastAppCheck = nowMs;
         const auto app = m_watcher.query();
+        const int active=app.exeName=="sldworks.exe" ? 1 : app.exeName=="blender.exe" ? 2 : 0;
+        if(active!=m_activeProfile)activateProfile(active);
         if (m_appLabel) {
             if (app.valid)
                 m_appLabel->setText(QStringLiteral("当前：%1").arg(QString::fromStdString(app.exeName)));
@@ -370,145 +411,193 @@ void MainWindow::onTick()
 
 void MainWindow::setLinkStatus(bool connected, const QString& text)
 {
+    if(m_connected!=connected){
+        m_connected=connected;
+        m_photo->setConnected(connected);
+        m_gl->setEnabled(connected);
+        m_gl->setGuides(connected && (m_page==0 || m_page==4));
+        if(!connected && m_page>=1 && m_page<=4)goTo(0);
+        if(m_page==0)m_views->setCurrentIndex(m_viewToggle->isChecked()?1:0);
+    }
+    m_batteryIcon->setVisible(connected);
     if (m_linkLabel) {
         m_linkLabel->setText(text);
         m_linkLabel->setStyleSheet(
             QStringLiteral("color:%1;font-size:12px;")
-                .arg(connected ? QString::fromLatin1(kTextDim) : QString::fromLatin1(kErr)));
+                .arg(connected ? QString("#298351") : QString::fromLatin1(kTextDim)));
     }
 }
 
 // ------------------------------------------------------------------ 顶栏
 
+bool MainWindow::eventFilter(QObject* watched,QEvent* event){
+    if(m_page<1 || m_page>4 || (event->type()!=QEvent::MouseButtonPress && event->type()!=QEvent::MouseButtonRelease))
+        return false;
+    auto* w=qobject_cast<QWidget*>(watched);
+    auto* mouse=static_cast<QMouseEvent*>(event);
+    if(!w || w->window()!=this || mouse->button()!=Qt::LeftButton)return false;
+    const QPoint pos=mouse->position().toPoint();
+    auto blank=[&]{
+        if(w==m_photo || w==m_keysPhoto)return static_cast<DevicePhoto*>(w)->backgroundAt(pos);
+        if(w==m_selector || w==m_modelAxes)return static_cast<AxisSelector*>(w)->backgroundAt(pos);
+        if(w==m_gl)return false;
+        // Only the uncovered surface of a layout counts as whitespace.
+        return !w->childAt(pos) && w->metaObject()==&QWidget::staticMetaObject;
+    };
+    if(event->type()==QEvent::MouseButtonPress){
+        m_blankTarget=blank()?w:nullptr;
+        m_blankPress=mouse->globalPosition().toPoint();
+        return m_blankTarget!=nullptr;
+    }
+    if(m_blankTarget!=w)return false;
+    m_blankTarget=nullptr;
+    if(blank() && (mouse->globalPosition().toPoint()-m_blankPress).manhattanLength()<QApplication::startDragDistance())
+        goTo(0);
+    return true;
+}
+
 QWidget* MainWindow::buildTopBar()
 {
     auto* w = new QWidget;
     w->setObjectName(QStringLiteral("TopBar"));
-    w->setFixedHeight(72);
+    w->setFixedHeight(94);
 
     auto* h = new QHBoxLayout(w);
-    h->setContentsMargins(26, 0, 24, 0);
+    h->setContentsMargins(32, 10, 30, 4);
     h->setSpacing(10);
 
-    auto* name = new QLabel(QStringLiteral("ORBI SPACEMOUSE"));
-    name->setObjectName(QStringLiteral("DeviceName"));
-    h->addWidget(name);
-
-    m_appLabel = new QLabel(QStringLiteral("当前：—"));
-    m_appLabel->setObjectName(QStringLiteral("Dim"));
-    h->addSpacing(16);
-    h->addWidget(m_appLabel);
-
-    h->addStretch(1);
-
-    for(const auto& app:QStringList{"Blender","SolidWorks"}){
-        auto* icon=new QLabel;
-        icon->setPixmap(QPixmap(":/art/"+app.toLower()+".png").scaled(24,24,Qt::KeepAspectRatio,Qt::SmoothTransformation));
-        icon->setToolTip(app);
-        h->addWidget(icon);
+    m_back=new QPushButton("←");
+    m_back->setObjectName("Mode");
+    m_back->setAccessibleName("返回");
+    connect(m_back,&QPushButton::clicked,this,[this]{goTo(m_page==6 ? m_returnPage : 0);});
+    h->addWidget(m_back);
+    m_name=new QLabel;
+    m_name->setObjectName("DeviceName");
+    h->addWidget(m_name);
+    h->addStretch();
+    m_profiles=new QWidget;
+    auto* apps=new QHBoxLayout(m_profiles);
+    auto* group=new QButtonGroup(this);
+    const QStringList names={"通用","SolidWorks","Blender"};
+    for(int i=0;i<names.size();++i){
+        auto* button=new QPushButton;
+        button->setObjectName("ProfileTab");
+        button->setCheckable(true);
+        button->setAccessibleName(names[i]);
+        button->setToolTip(names[i]);
+        if(i)button->setIcon(QIcon(":/art/"+names[i].toLower()+".png"));
+        else button->setText("通用");
+        button->setIconSize(QSize(23,23));
+        button->setMinimumSize(44,38);
+        apps->addWidget(button);
+        group->addButton(button,i);
     }
-    h->addSpacing(12);
-    m_rateValue=new QLabel("0");
-    h->addWidget(m_rateValue);
-    h->addWidget(new QLabel("Hz"));
-    h->addSpacing(12);
-    m_outputToggle=new QPushButton("系统输出 · 关");
-    m_outputToggle->setObjectName("Mode");
-    m_outputToggle->setCheckable(true);
-    connect(m_outputToggle,&QPushButton::toggled,this,[this](bool on){
-        m_mapping.setEnabled(on);
-        m_outputToggle->setText(on ? "系统输出 · 开" : "系统输出 · 关");
+    group->button(0)->setChecked(true);
+    connect(group,&QButtonGroup::idClicked,this,[this](int i){
+        m_editProfile=i;
+        goTo(m_page);
     });
-    h->addWidget(m_outputToggle);
-    auto* dark = new QPushButton("深色模式");
-    dark->setObjectName("Mode");
-    dark->setCheckable(true);
+    auto* views=new QVBoxLayout;
+    views->setContentsMargins(0,0,0,0);
+    views->setSpacing(1);
+    apps->setContentsMargins(0,0,0,0);
+    views->addWidget(m_profiles);
+    m_viewToggle=new QPushButton;
+    m_viewToggle->setObjectName("ViewToggle");
+    m_viewToggle->setCheckable(true);
+    m_viewToggle->setChecked(QSettings().value("view/model",false).toBool());
+    m_viewToggle->setFixedSize(36,30);
+    m_viewToggle->setIconSize(QSize(24,24));
+    connect(m_viewToggle,&QPushButton::clicked,this,[this](bool model){
+        QSettings().setValue("view/model",model);
+        goTo(0);
+    });
+    views->addWidget(m_viewToggle,0,Qt::AlignRight);
+    h->addLayout(views);
+    return w;
+}
+
+QWidget* MainWindow::buildSettings(){
+    auto* page=new QWidget;
+    auto* row=new QHBoxLayout(page);
+    row->setContentsMargins(48,30,48,40);
+    row->addStretch(2);
+    auto* content=new QWidget;
+    content->setMaximumWidth(520);
+    auto* box=new QVBoxLayout(content);
+    box->setContentsMargins(0,0,0,0);
+    box->setSpacing(16);
+    auto heading=[&](const QString& text){
+        auto* label=new QLabel(text);
+        label->setObjectName("SectionHeading");
+        box->addWidget(label);
+    };
+    heading("外观");
+    auto* dark=new QCheckBox("深色模式");
     dark->setChecked(QSettings().value("view/dark",false).toBool());
-    h->addWidget(dark);
-    connect(dark,&QPushButton::toggled,this,[this](bool enabled){
+    box->addWidget(dark);
+    auto* corners=new QHBoxLayout;
+    corners->addWidget(new QLabel("控件圆角"));
+    auto* shapes=new QButtonGroup(this);
+    const int current=qBound(0,QSettings().value("view/corners",2).toInt(),2);
+    for(const auto& label:QStringList{"矩形","小圆","大圆"}){
+        const int id=shapes->buttons().size();
+        auto* b=new QPushButton(label);
+        b->setObjectName("ShapeChoice");
+        b->setCheckable(true);
+        shapes->addButton(b,id);
+        b->setChecked(id==current);
+        corners->addWidget(b);
+    }
+    corners->addStretch();
+    box->addLayout(corners);
+    connect(shapes,&QButtonGroup::idClicked,this,[this,dark](int id){
+        QSettings().setValue("view/corners",id);
+        applyTheme(dark->isChecked());
+    });
+    connect(dark,&QCheckBox::toggled,this,[this](bool enabled){
         applyTheme(enabled);
         QSettings().setValue("view/dark",enabled);
     });
-    return w;
+    box->addSpacing(18);
+    heading("输入");
+    auto* output=new QCheckBox("启用系统输出");
+    box->addWidget(output);
+    connect(output,&QCheckBox::toggled,this,[this](bool on){m_mapping.setEnabled(on);});
+    box->addSpacing(18);
+    heading("运行状态");
+    m_appLabel=new QLabel;
+    box->addWidget(m_appLabel);
+    m_rateValue=new QLabel;
+    auto* rate=new QHBoxLayout;
+    rate->addWidget(new QLabel("采样率"));
+    rate->addWidget(m_rateValue);
+    rate->addWidget(new QLabel("Hz"));
+    rate->addStretch();
+    box->addLayout(rate);
+    box->addStretch();
+    row->addWidget(content,5);
+    row->addStretch(1);
+    return page;
 }
 
-// ------------------------------------------------------------------ 侧栏
-
-QWidget* MainWindow::buildSidebar()
-{
-    auto* w = new QWidget;
-    w->setObjectName(QStringLiteral("Sidebar"));
-    w->setFixedWidth(148);
-
-    auto* v = new QVBoxLayout(w);
-    v->setContentsMargins(14, 18, 14, 16);
-    v->setSpacing(3);
-
-    v->addStretch(1);
-    auto* group = new QButtonGroup(this);
-    group->setExclusive(true);
-
-    for (int i = 0; i < 3; ++i) {
-        auto* btn = new QPushButton(QStringList{"设备总览","摇杆","侧键"}[i]);
-        btn->setObjectName(QStringLiteral("NavBtn"));
-        btn->setCheckable(true);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setMinimumHeight(36);
-        group->addButton(btn, i);
-        m_nav.append(btn);
-        v->addWidget(btn);
-        connect(btn, &QPushButton::clicked, this, [this, i] { goTo(i); });
+QWidget* MainWindow::buildSidebar(){
+    auto* w=new QWidget;
+    w->setFixedWidth(155);
+    auto* box=new QVBoxLayout(w);
+    box->setContentsMargins(22,0,0,0);
+    box->addStretch();
+    for(const QString& title:QStringList{"交互配置","设备管理"}){
+        auto* b=new QPushButton(title);
+        b->setObjectName("NavBtn");
+        b->setCheckable(true);
+        box->addWidget(b);
+        m_nav.append(b);
+        connect(b,&QPushButton::clicked,this,[this,b]{goTo(b==m_nav.first()?0:5);});
     }
-
-    auto* configButton=new QPushButton(QStringLiteral("设备配置"));
-    configButton->setObjectName("NavBtn");
-    configButton->setCheckable(true);
-    group->addButton(configButton);
-    v->addWidget(configButton);
-    connect(configButton,&QPushButton::clicked,this,[this]{
-        if(m_workspace->count()==1) m_workspace->addWidget(createDeviceConfig(m_workspace,[this](const QByteArray& cfg){
-            ++m_lightGeneration;
-            m_lightConfig=cfg;
-        }));
-        m_workspace->setCurrentIndex(1);
-    });
-
-    v->addStretch(1);
-
-    auto* status = new QWidget;
-    auto* sh = new QHBoxLayout(status);
-    sh->setContentsMargins(8, 8, 8, 4);
-    sh->setSpacing(8);
-
-    auto* dot = new QWidget;
-    dot->setObjectName(QStringLiteral("StatusDot"));
-    dot->setFixedSize(8, 8);
-
-    m_linkLabel = new QLabel(QStringLiteral("连接中…"));
-    m_linkLabel->setObjectName(QStringLiteral("Dim"));
-
-    sh->addWidget(dot);
-    sh->addWidget(m_linkLabel);
-    sh->addStretch(1);
-    m_battText=new QLabel("电量 —");
-    m_battText->setObjectName("Dim");
-    v->addWidget(m_battText);
-    v->addWidget(status);
-    auto updateBattery=[this]{
-        if(!m_hasFrame)return;
-        readDeviceBattery(this,[this](int percent){
-            m_battText->setText(percent>=0 && m_hasFrame ? QString("电量 %1%").arg(percent) : QString("电量 —"));
-        });
-    };
-    auto* batteryTimer=new QTimer(this);
-    connect(batteryTimer,&QTimer::timeout,this,updateBattery);
-    batteryTimer->start(60000);
-    QTimer::singleShot(3500,this,updateBattery);
-
+    box->addStretch();
     return w;
 }
-
-// ------------------------------------------------------------------ 内容
 
 QWidget* MainWindow::buildContent()
 {
@@ -517,62 +606,35 @@ QWidget* MainWindow::buildContent()
     auto* row = new QHBoxLayout(page);
     row->setContentsMargins(8,16,16,16);
     auto* center = new QVBoxLayout;
-    m_modeBar=new QWidget;
-    auto* modes = new QHBoxLayout(m_modeBar);
-    auto* group = new QButtonGroup(this);
-    modes->addStretch();
-    auto* views = new QStackedWidget;
-    m_views=views;
-    auto* photo = new DevicePhoto;
-    m_photo = photo;
-    views->addWidget(photo);
-    m_gl = new GlView;
-    views->addWidget(m_gl);
+    m_views=new QStackedWidget;
+    m_photo=new DevicePhoto;
+    m_gl=new GlView;
+    connect(m_gl,&GlView::backgroundClicked,this,[this]{if(m_page>=1 && m_page<=4)goTo(0);});
     m_keysPhoto=new DevicePhoto(true);
-    views->addWidget(m_keysPhoto);
+    m_selector=new AxisSelector;
+    m_views->addWidget(m_photo);
+    m_views->addWidget(m_gl);
+    m_views->addWidget(m_keysPhoto);
+    m_views->addWidget(m_selector);
     m_keysPhoto->selected=[this](int part){goTo(part+1);};
-    for(int i=0;i<2;++i){
-        auto* b = new QPushButton(i ? "3D 模型" : "渲染图");
-        b->setObjectName("Mode");
-        b->setCheckable(true);
-        group->addButton(b,i);
-        modes->addWidget(b);
-    }
-    int mode = QSettings().value("view/model",false).toBool() ? 1 : 0;
-    group->button(mode)->setChecked(true);
-    views->setCurrentIndex(mode);
-    connect(group,&QButtonGroup::idClicked,this,[views](int i){
-        views->setCurrentIndex(i);
-        QSettings().setValue("view/model",i==1);
-    });
-    auto* interior = new QCheckBox("查看内部");
-    modes->insertWidget(1,interior);
-    interior->setVisible(mode == 1);
-    connect(interior,&QCheckBox::toggled,m_gl,&GlView::setInteriorVisible);
-    connect(group,&QButtonGroup::idClicked,interior,[interior](int i){interior->setVisible(i == 1);});
-    center->addWidget(m_modeBar);
-    center->addWidget(views,1);
-    m_axisBar=new QWidget;
-    auto* axisStrip=new QHBoxLayout(m_axisBar);
-    axisStrip->addStretch();
-    auto* axes=new QButtonGroup(this);
-    for(const auto& axis:QStringList{"X","Y","Z","Rx","Ry","Rz"}){
-        auto* button=new QPushButton(axis);
-        button->setObjectName("Mode");
-        button->setCheckable(true);
-        int index=axes->buttons().size();
-        axes->addButton(button,index);
-        axisStrip->addWidget(button);
-        connect(button,&QPushButton::clicked,this,[this,index]{m_axisButtons[index]->click();});
-    }
-    axes->button(0)->setChecked(true);
-    axisStrip->addStretch();
-    center->addWidget(m_axisBar);
+    m_selector->selected=[this](int i){
+        m_editAxis=i;
+        m_stack->setCurrentIndex(0);
+        m_pageTitle->setText(QStringList{"平移 X","平移 Y","平移 Z","旋转 X","旋转 Y","旋转 Z"}[i]);
+        refreshFeelControls();
+        m_apply->show();
+    };
+    auto* overlay=new QVBoxLayout(m_gl);
+    overlay->setContentsMargins(0,0,0,0);
+    m_modelAxes=new AxisSelector(m_gl,true);
+    overlay->addWidget(m_modelAxes);
+    m_modelAxes->selected=m_selector->selected;
+    center->addWidget(m_views);
     row->addLayout(center,1);
 
     auto* panel = new QWidget;
     panel->setObjectName("Inspector");
-    panel->setFixedWidth(334);
+    panel->setFixedWidth(350);
     m_panel = panel;
     auto* side = new QVBoxLayout(panel);
     side->setContentsMargins(16,18,16,16);
@@ -580,11 +642,6 @@ QWidget* MainWindow::buildContent()
     m_pageTitle = new QLabel;
     m_pageTitle->setObjectName("DeviceName");
     heading->addWidget(m_pageTitle,1);
-    auto* close = new QPushButton("×");
-    close->setAccessibleName("关闭设置");
-    close->setObjectName("Mode");
-    connect(close,&QPushButton::clicked,this,[this]{goTo(0);});
-    heading->addWidget(close);
     side->addLayout(heading);
     m_stack = new QStackedWidget;
     auto* scroll = new QScrollArea;
@@ -595,7 +652,15 @@ QWidget* MainWindow::buildContent()
     auto* actions = new QWidget;
     auto* list = new QVBoxLayout(actions);
     list->setContentsMargins(0,16,0,0);
-    list->addWidget(new QLabel("按下时执行"));
+    list->addWidget(new QLabel("单击时执行"));
+    m_search=new QLineEdit;
+    m_search->setObjectName("ActionSearch");
+    m_search->setClearButtonEnabled(true);
+    m_search->setPlaceholderText("搜索动作");
+    list->addWidget(m_search);
+    connect(m_search,&QLineEdit::textChanged,this,[this](const QString& text){
+        for(auto* button:m_actions->buttons())button->setVisible(button->text().contains(text,Qt::CaseInsensitive));
+    });
     m_actions = new QButtonGroup(this);
     for(int i=0;i<actionNames().size();++i){
         auto* b = new QPushButton(actionNames()[i]);
@@ -604,19 +669,63 @@ QWidget* MainWindow::buildContent()
         list->addWidget(b);
         m_actions->addButton(b,i);
     }
+    m_recorder=new QKeySequenceEdit;
+    m_recorder->setMaximumSequenceLength(1);
+    m_recorder->setAccessibleName("录入快捷键");
+    list->addWidget(m_recorder);
+    connect(m_actions,&QButtonGroup::idClicked,this,[this](int id){
+        m_recorder->setVisible(id==7);
+        if(id==7)m_recorder->setFocus();
+    });
     list->addStretch();
-    connect(m_actions,&QButtonGroup::idClicked,this,[this](int action){
-        const int button=m_selected-1;
-        if(button<0 || button>1)return;
-        m_assign[button]=action;
-        m_profile.buttons[button]=buttonAction(action);
-        QSettings().setValue(QString("buttons/%1").arg(button),action);
+    auto* actionScroll=new QScrollArea;
+    actionScroll->setFrameShape(QFrame::NoFrame);
+    actionScroll->setWidgetResizable(true);
+    actionScroll->setWidget(actions);
+    m_stack->addWidget(actionScroll);
+    auto* prompt=new QWidget;
+    auto* hint=new QVBoxLayout(prompt);
+    hint->setContentsMargins(0,0,0,0);
+    hint->addWidget(new QLabel("选择一个轴以查看设置"));
+    hint->addStretch();
+    m_stack->addWidget(prompt);
+    side->addWidget(m_stack,1);
+    m_apply=new QPushButton("应用");
+    m_apply->setObjectName("Apply");
+    side->addWidget(m_apply);
+    connect(m_apply,&QPushButton::clicked,this,[this]{
+        if(m_page==1){
+            auto settings=m_settings[m_editProfile];
+            settings.axisDeadzone[m_editAxis]=m_dzSlider->value()/1000.f;
+            settings.scale[m_editAxis]=m_scaleSlider->value()/100.f;
+            settings.reversed[m_editAxis]=m_reverseCheck->isChecked();
+            if(!ProfileStore::save(settings,m_editProfile)){
+                QMessageBox::warning(this,"配置","无法保存轴设置");return;
+            }
+            m_settings[m_editProfile]=settings;
+        } else if(m_page==2 || m_page==3){
+            const int key=m_page-2;
+            const int action=m_actions->checkedId();
+            QSettings store;
+            const auto path=buttonPath(m_editProfile,key);
+            auto chord=m_recorder->keySequence();
+            if(action==7){
+                if(!shortcutStroke(chord).scancode){
+                    QMessageBox::information(this,"快捷键","请选择字母、数字、F1–F12、方向键或导航键，可搭配修饰键。");
+                    return;
+                }
+                store.setValue(path+"/shortcut",chord.toString());
+            }
+            store.setValue(path,action);
+            store.sync();
+            if(store.status()!=QSettings::NoError){QMessageBox::warning(this,"配置","无法保存按键设置");return;}
+            m_assign[m_editProfile][key]=action;
+            if(action==7)m_shortcuts[m_editProfile][key]=chord;
+        }
+        if(m_editProfile==m_activeProfile)activateProfile(m_activeProfile);
         refreshLabels();
     });
-    m_stack->addWidget(actions);
-    side->addWidget(m_stack,1);
-    row->addWidget(panel);
-    photo->selected=[this](int part){goTo(part+1);};
+    m_photo->selected=[this](int part){goTo(part+1);};
     connect(m_gl,&GlView::partClicked,this,[this](int part){goTo(part+1);});
     return page;
 }
@@ -629,67 +738,13 @@ QWidget* MainWindow::buildFeelPage()
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(12);
 
-    // ---------------- 左：曲线 ----------------
-    auto* left = new QWidget;
-    left->setObjectName(QStringLiteral("Card"));
-    auto* lv = new QVBoxLayout(left);
-    lv->setContentsMargins(16, 14, 16, 14);
-    lv->setSpacing(6);
-
-    auto* title = new QLabel(QStringLiteral("响应曲线"));
-    title->setObjectName(QStringLiteral("CardTitle"));
-
-    auto* hint = new QLabel(
-        QStringLiteral("横轴是你推的力度，纵轴是实际送出去的输出。绿点跟着你的手走，虚线是线性参考。"));
-    hint->setObjectName(QStringLiteral("PageSub"));
-    hint->setWordWrap(true);
-
-    m_curve = new CurveView;
-
-    lv->addWidget(title);
-    lv->addWidget(hint);
-    lv->addWidget(m_curve, 1);
-    m_curve->setFixedHeight(95);
-    h->addWidget(left);
-
-    // ---------------- 右：参数 ----------------
-    auto* right = new QWidget;
-    right->setObjectName(QStringLiteral("Card"));
-    auto* rv = new QVBoxLayout(right);
-    rv->setContentsMargins(16, 14, 16, 14);
-    rv->setSpacing(9);
-
-    auto* t2 = new QLabel(QStringLiteral("参数"));
-    t2->setObjectName(QStringLiteral("CardTitle"));
-    rv->addWidget(t2);
-
-    // 轴选择
-    static const char* kAxisNames[6] = {"X", "Y", "Z", "Rx", "Ry", "Rz"};
-    auto* group = new QButtonGroup(this);
-    group->setExclusive(true);
-
-    auto* axisRow = new QHBoxLayout;
-    axisRow->setSpacing(2);
-    for (int i = 0; i < 6; ++i) {
-        auto* b = new QPushButton(QString::fromLatin1(kAxisNames[i]));
-        b->setObjectName(QStringLiteral("ToggleBtn"));
-        b->setCheckable(true);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setMinimumHeight(30);
-        b->setMinimumWidth(24);
-        b->setChecked(i == 0);
-        group->addButton(b, i);
-        m_axisButtons.append(b);
-        b->setStyleSheet("padding: 2px;");
-        axisRow->addWidget(b);
-    }
-    rv->addLayout(axisRow);
-    for(auto* axis:m_axisButtons)axis->hide();
-
-    connect(group, &QButtonGroup::idClicked, this, [this](int id) {
-        m_editAxis = id;
-        refreshFeelControls();
-    });
+    auto* rv=h;
+    rv->addWidget(new QLabel("实时输入"));
+    m_live=new QProgressBar;
+    m_live->setRange(-100,100);
+    m_live->setFormat("%v%");
+    m_live->setValue(0);
+    rv->addWidget(m_live);
 
     // 滑块行：标题 + 当前值 + 滑块
     auto makeRow = [&](const QString& name, QSlider*& slider, QLabel*& value, int lo, int hi,
@@ -724,11 +779,7 @@ QWidget* MainWindow::buildFeelPage()
     };
 
     rv->addWidget(makeRow(QStringLiteral("死区"), m_dzSlider, m_dzValue, 0, 400, 20));
-    rv->addWidget(makeRow(QStringLiteral("曲线（1.0 线性，越大越精细）"), m_curveSlider, m_curveValue,
-                          20, 400, 100));
-    rv->addWidget(makeRow(QStringLiteral("平滑"), m_smoothSlider, m_smoothValue, 0, 95, 30));
-    rv->addWidget(makeRow(QStringLiteral("当前轴倍率"), m_scaleSlider, m_scaleValue, 5, 300, 100));
-
+    rv->addWidget(makeRow("灵敏度",m_scaleSlider,m_scaleValue,5,300,100));
     m_reverseCheck = new QCheckBox(QStringLiteral("反相（这个轴的方向反过来）"));
     m_reverseCheck->setCursor(Qt::PointingHandCursor);
     connect(m_reverseCheck, &QCheckBox::toggled, this, [this] { applyFeel(); });
@@ -736,195 +787,165 @@ QWidget* MainWindow::buildFeelPage()
 
     rv->addStretch(1);
 
-    auto* reset = new QPushButton(QStringLiteral("恢复默认"));
-    reset->setObjectName(QStringLiteral("ToggleBtn"));
-    reset->setCursor(Qt::PointingHandCursor);
-    reset->setMinimumHeight(32);
-    connect(reset, &QPushButton::clicked, this, [this] {
-        oc::AxisSettings s;
-        m_axis.setSettings(s);
-        ProfileStore::save(s);
-        refreshFeelControls();
+    return page;
+}
+
+void MainWindow::applyFeel(){
+    m_dzValue->setText(QString::number(m_dzSlider->value()/10.0,'f',1)+"%");
+    m_scaleValue->setText(QString::number(m_scaleSlider->value())+"%");
+}
+
+void MainWindow::refreshFeelControls(){
+    if(m_editAxis<0)return;
+    const auto& s=m_settings[m_editProfile];
+    QSignalBlocker dz(m_dzSlider), scale(m_scaleSlider), reverse(m_reverseCheck);
+    const float zone=s.axisDeadzone[m_editAxis];
+    m_dzSlider->setValue(qRound((zone<0?s.deadzone:zone)*1000));
+    m_scaleSlider->setValue(qRound(s.scale[m_editAxis]*100));
+    m_reverseCheck->setChecked(s.reversed[m_editAxis]);
+    applyFeel();
+}
+
+void MainWindow::activateProfile(int profile){
+    m_activeProfile=profile;
+    m_axis.setSettings(m_settings[profile]);
+    m_axis.reset();
+    m_profile=profile ? oc::profiles::passthrough() : oc::profiles::mouseWheel();
+    for(int i=0;i<2;++i)m_profile.buttons[i*3]=buttonAction(m_assign[profile][i],m_shortcuts[profile][i]);
+    m_mapping.setProfile(&m_profile);
+}
+
+QWidget* MainWindow::buildAxisReset(){
+    auto* controls=new QWidget;
+    auto* resetRow=new QHBoxLayout(controls);
+    resetRow->setContentsMargins(0,0,0,0);
+
+    auto* target=new QComboBox;
+    target->addItems({"通用","SolidWorks","Blender"});
+    resetRow->addWidget(target);
+    auto* reset=new QPushButton("恢复此配置的六轴参数");
+    reset->setObjectName("Mode");
+    resetRow->addWidget(reset);
+    resetRow->addStretch();
+
+    connect(reset,&QPushButton::clicked,this,[this,target]{
+        const int i=target->currentIndex();
+        if(QMessageBox::question(this,"恢复轴设置","将「"+target->currentText()+"」的六轴灵敏度、死区、方向、响应曲线和平滑参数恢复为默认值？")!=QMessageBox::Yes)return;
+        oc::AxisSettings defaults;
+        const auto base=oc::profiles::mouseWheel();
+        defaults.deadzone=base.deadzone;defaults.curve=base.responseCurve;defaults.smooth=base.smooth;
+        if(!ProfileStore::save(defaults,i)){QMessageBox::warning(this,"配置","无法保存轴设置");return;}
+        m_settings[i]=defaults;
+        if(i==m_activeProfile)activateProfile(i);
     });
-    rv->addWidget(reset);
-
-    h->addWidget(right,1);
-    return page;
+    return controls;
 }
 
-void MainWindow::applyFeel()
-{
-    if (!m_feelReady)
-        return;
-
-    oc::AxisSettings s = m_axis.settings();
-    if (m_dzSlider)
-        s.deadzone = float(m_dzSlider->value()) / 1000.0f;
-    if (m_curveSlider)
-        s.curve = float(m_curveSlider->value()) / 100.0f;
-    if (m_smoothSlider)
-        s.smooth = float(m_smoothSlider->value()) / 100.0f;
-
-    const int ax = (m_editAxis >= 0 && m_editAxis < 6) ? m_editAxis : 0;
-    if (m_scaleSlider)
-        s.scale[ax] = float(m_scaleSlider->value()) / 100.0f;
-    if (m_reverseCheck)
-        s.reversed[ax] = m_reverseCheck->isChecked();
-
-    m_axis.setSettings(s);
-    ProfileStore::save(s);
-
-    if (m_dzValue)
-        m_dzValue->setText(QString::number(s.deadzone, 'f', 3));
-    if (m_curveValue)
-        m_curveValue->setText(QString::number(s.curve, 'f', 2));
-    if (m_smoothValue)
-        m_smoothValue->setText(QString::number(s.smooth, 'f', 2));
-    if (m_scaleValue)
-        m_scaleValue->setText(QString::number(s.scale[ax], 'f', 2));
-
-    if (m_curve) {
-        m_curve->setParams(s.deadzone, s.curve);
-        m_curve->setReversed(s.reversed[ax]);
-    }
+QWidget* MainWindow::configPage(bool lighting){
+    return createDeviceConfig(this,[this](const QByteArray& config){
+        ++m_lightGeneration;
+        m_lightConfig=config;
+    },lighting,lighting?nullptr:buildAxisReset());
 }
 
-void MainWindow::refreshFeelControls()
-{
-    const oc::AxisSettings& s = m_axis.settings();
-    const int ax = (m_editAxis >= 0 && m_editAxis < 6) ? m_editAxis : 0;
-
-    auto setSlider = [](QSlider* slider, int v) {
-        if (!slider)
-            return;
-        QSignalBlocker block(slider);
-        slider->setValue(v);
-    };
-
-    setSlider(m_dzSlider, int(s.deadzone * 1000.0f + 0.5f));
-    setSlider(m_curveSlider, int(s.curve * 100.0f + 0.5f));
-    setSlider(m_smoothSlider, int(s.smooth * 100.0f + 0.5f));
-    setSlider(m_scaleSlider, int(s.scale[ax] * 100.0f + 0.5f));
-
-    if (m_reverseCheck) {
-        QSignalBlocker block(m_reverseCheck);
-        m_reverseCheck->setChecked(s.reversed[ax]);
+void MainWindow::goTo(int index){
+    if(index<0 || index>6)return;
+    const bool editing=index>=1 && index<=4;
+    const bool settings=index==6;
+    const bool same=m_page==index;
+    m_page=index;
+    m_selected=editing ? index-1 : -1;
+    m_back->setVisible(editing || settings);
+    m_name->setText(settings?"设置":"Orbi SpaceMouse");
+    m_profiles->setVisible(index<=3);
+    m_viewToggle->setVisible(index==0);
+    const bool model=m_viewToggle->isChecked();
+    m_viewToggle->setIcon(QIcon(model?":/art/photo.svg":":/art/cube.svg"));
+    const QString switchText=model?"切换到渲染图":"切换到 3D 模型";
+    m_viewToggle->setToolTip(switchText);
+    m_viewToggle->setAccessibleName(switchText);
+    m_sidebar->setVisible(index==0 || index==5);
+    m_footer->setVisible(!settings);
+    m_gear->setVisible(!editing && !settings);
+    m_panel->setVisible(editing);
+    m_nav[0]->setChecked(index==0);
+    m_nav[1]->setChecked(index==5);
+    if(index==5 && !m_manage){
+        m_manage=new QWidget;
+        auto* outer=new QHBoxLayout(m_manage);
+        outer->setContentsMargins(26,0,32,0);
+        outer->addStretch(1);
+        auto* sheet=new QWidget;
+        sheet->setMaximumWidth(640);
+        outer->addWidget(sheet,6);
+        outer->addStretch(1);
+        auto* column=new QVBoxLayout(sheet);
+        column->setContentsMargins(0,0,0,0);
+        column->addWidget(configPage(false),1);
+        static_cast<QGridLayout*>(centralWidget()->layout())->addWidget(m_manage,0,1,3,1);
     }
-
-    if (m_dzValue)
-        m_dzValue->setText(QString::number(s.deadzone, 'f', 3));
-    if (m_curveValue)
-        m_curveValue->setText(QString::number(s.curve, 'f', 2));
-    if (m_smoothValue)
-        m_smoothValue->setText(QString::number(s.smooth, 'f', 2));
-    if (m_scaleValue)
-        m_scaleValue->setText(QString::number(s.scale[ax], 'f', 2));
-
-    if (m_curve) {
-        m_curve->setParams(s.deadzone, s.curve);
-        m_curve->setReversed(s.reversed[ax]);
+    if(index==4 && !m_light){
+        m_light=configPage(true);
+        m_stack->addWidget(m_light);
     }
-
-    m_feelReady = true;
-}
-
-QWidget* MainWindow::makeInfoChip(const QString& caption, const QString& value,
-                                  const QString& unit, const QString& accent,
-                                  QLabel** valueOut)
-{
-    auto* chip = new QWidget;
-    chip->setObjectName(QStringLiteral("Card"));
-    chip->setMinimumHeight(62);
-    chip->setMaximumHeight(62);
-
-    auto* v = new QVBoxLayout(chip);
-    v->setContentsMargins(14, 8, 14, 8);
-    v->setSpacing(1);
-
-    auto* cap = new QLabel(caption);
-    cap->setObjectName(QStringLiteral("CardTitle"));
-
-    auto* row = new QHBoxLayout;
-    row->setSpacing(4);
-
-    auto* val = new QLabel(value);
-    val->setStyleSheet(QStringLiteral("color:%1;font-size:16px;font-weight:600;").arg(accent));
-
-    row->addWidget(val);
-    if (!unit.isEmpty()) {
-        auto* u = new QLabel(unit);
-        u->setObjectName(QStringLiteral("MetricUnit"));
-        row->addWidget(u, 0, Qt::AlignBottom);
+    if(m_manage)m_manage->setVisible(index==5);
+    m_workspace->setVisible(index!=5);
+    if(index==5 || m_managementLayout){
+        auto* grid=static_cast<QGridLayout*>(centralWidget()->layout());
+        grid->removeWidget(m_header);
+        grid->removeWidget(m_footer);
+        grid->addWidget(m_header,0,0,1,index==5?1:3);
+        grid->addWidget(m_footer,2,0,1,index==5?1:2);
+        if(index==5){
+            m_footer->layout()->removeWidget(m_gear);
+            grid->addWidget(m_gear,2,2,Qt::AlignRight|Qt::AlignBottom);
+        } else {
+            grid->removeWidget(m_gear);
+            static_cast<QHBoxLayout*>(m_footer->layout())->addWidget(m_gear);
+        }
+        m_gear->setVisible(!editing && !settings);
     }
-    row->addStretch(1);
-
-    v->addWidget(cap);
-    v->addLayout(row);
-
-    if (valueOut)
-        *valueOut = val;
-    return chip;
-}
-
-QWidget* MainWindow::buildPlaceholderPage(const QString& title, const QString& desc)
-{
-    auto* page = new QWidget;
-    auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(0, 0, 0, 0);
-
-    auto* card = new QWidget;
-    card->setObjectName(QStringLiteral("Card"));
-
-    auto* cv = new QVBoxLayout(card);
-    cv->setContentsMargins(28, 40, 28, 40);
-    cv->setAlignment(Qt::AlignCenter);
-
-    auto* t = new QLabel(title);
-    t->setAlignment(Qt::AlignCenter);
-    t->setStyleSheet(QStringLiteral("font-size:15px;font-weight:600;color:#3a3a42;"));
-
-    auto* d = new QLabel(desc);
-    d->setObjectName(QStringLiteral("Dim"));
-    d->setAlignment(Qt::AlignCenter);
-
-    cv->addWidget(t);
-    cv->addSpacing(6);
-    cv->addWidget(d);
-
-    v->addWidget(card, 1);
-    return page;
-}
-
-void MainWindow::goTo(int index)
-{
-    if(index<0 || index>=m_pages.size())return;
-    m_workspace->setCurrentIndex(0);
-    m_selected=index-1;
-    m_panel->setVisible(index!=0);
-    if(index){
-        m_pageTitle->setText(m_pages[index].title);
-        m_stack->setCurrentIndex(index==1 ? 0 : 1);
-        if(index>=2)m_actions->button(m_assign[index-2])->setChecked(true);
+    m_managementLayout=index==5;
+    if(settings)m_workspace->setCurrentWidget(m_preferences);
+    else m_workspace->setCurrentIndex(0);
+    int view=model?1:0;
+    if(index==2 || index==3)view=2;
+    if(index==1 && !model)view=3;
+    m_gl->setGuides(m_connected && (index==0 || index==4));
+    m_gl->setTopView(index==1 && model);
+    m_modelAxes->setVisible(index==1 && model);
+    m_views->setCurrentIndex(view);
+    m_apply->setVisible(index==2 || index==3);
+    if(index==1){
+        if(!same){m_editAxis=-1;m_selector->clearSelection();m_modelAxes->clearSelection();}
+        if(m_editAxis>=0)m_selector->selected(m_editAxis);
+        else {m_pageTitle->setText("摇杆");m_stack->setCurrentIndex(2);}
+    } else if(index==2 || index==3){
+        m_pageTitle->setText(index==2?"侧键 A":"侧键 B");
+        m_recorder->setKeySequence(m_shortcuts[m_editProfile][index-2]);
+        m_recorder->setVisible(m_assign[m_editProfile][index-2]==7);
+        m_search->clear();
+        m_stack->setCurrentIndex(1);
+        m_actions->button(m_assign[m_editProfile][index-2])->setChecked(true);
+    } else if(index==4){
+        m_pageTitle->setText("设备灯光");
+        m_stack->setCurrentWidget(m_light);
     }
-    m_nav[qMin(index,2)]->setChecked(true);
-    m_modeBar->setVisible(index==0);
-    m_axisBar->setVisible(index==1);
-    m_gl->setTopView(index==1);
-    m_views->setCurrentIndex(index==0 ? int(QSettings().value("view/model",false).toBool()) : index==1 ? 1 : 2);
     refreshLabels();
 }
 
-void MainWindow::applyTheme(bool dark)
-{
-    qApp->setStyleSheet(orbi::theme::colors(dark));
+void MainWindow::applyTheme(bool dark){
+    qApp->setStyleSheet(orbi::theme::colors(dark,QSettings().value("view/corners",2).toInt()));
     m_photo->setDark(dark);
     m_gl->setDark(dark);
 }
 
 void MainWindow::refreshLabels(){
-    m_keysPhoto->setLabels({"","侧键 A · "+actionNames()[m_assign[0]],"侧键 B · "+actionNames()[m_assign[1]]},m_selected);
-    m_photo->setLabels({"摇杆手感", "侧键 A · "+actionNames()[m_assign[0]],
-        "侧键 B · "+actionNames()[m_assign[1]]},m_selected);
+    const QStringList labels={"摇杆","侧键 A · "+actionNames()[m_assign[m_editProfile][0]],
+        "侧键 B · "+actionNames()[m_assign[m_editProfile][1]],"设备灯光"};
+    m_keysPhoto->setLabels(labels,m_selected);
+    m_photo->setLabels(labels,m_selected);
+    m_gl->setLabels(labels,m_selected);
 }
 
 // ------------------------------------------------------------------ 截图
