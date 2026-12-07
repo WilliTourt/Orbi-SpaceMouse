@@ -1,6 +1,9 @@
 <RCC><qresource prefix="/">
+<file>art/blender.png</file>
+<file>art/solidworks.png</file>
 <file>art/device.png</file>
 <file>art/device-dark.png</file>
+<file>art/side-keys.png</file>
 <file>art/mask.png</file>
 <file>art/part0.mesh</file>
 <file>art/part1.mesh</file>

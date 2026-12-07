@@ -12,7 +12,7 @@ if(NOT DEFINED QT_ROOT)
 endif()
 list(PREPEND CMAKE_PREFIX_PATH "${QT_ROOT}")
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Concurrent)
 qt_standard_project_setup()
 
 # ============================================================
@@ -47,6 +47,7 @@ endif()
 qt_add_executable(OrbiStudio WIN32
     src/app/device.qrc
     src/app/main.cpp
+    src/app/DeviceConfig.cpp
     src/app/MainWindow.cpp
     src/app/MainWindow.h
     src/app/GlView.cpp
@@ -62,7 +63,7 @@ qt_add_executable(OrbiStudio WIN32
     src/app/Theme.h
 )
 
-target_link_libraries(OrbiStudio PRIVATE Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets OrbiCore)
+target_link_libraries(OrbiStudio PRIVATE windowsapp Qt6::Concurrent Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets OrbiCore)
 target_compile_options(OrbiStudio PRIVATE /utf-8)
 
 # ---- 部署 Qt 运行时 ----

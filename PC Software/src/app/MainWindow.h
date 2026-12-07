@@ -46,7 +46,12 @@ private:
 
     QWidget* buildTopBar();
     QWidget* buildSidebar();
+    QStackedWidget* m_workspace = nullptr;
     QWidget* buildContent();
+    QWidget* m_modeBar = nullptr;
+    QWidget* m_axisBar = nullptr;
+    QStackedWidget* m_views = nullptr;
+    DevicePhoto* m_keysPhoto = nullptr;
     QWidget* buildDevicePage();
     QWidget* buildFeelPage();
     QWidget* buildPlaceholderPage(const QString& title, const QString& desc);
@@ -63,6 +68,11 @@ private:
     int m_selected = -1;
 
     void connectDevice();
+    void syncLighting(int generation);
+    QByteArray m_lightConfig;
+    int m_lightGeneration = 0;
+    qint64 m_flashUntil = 0;
+    quint8 m_previousKeys = 0;
     void onTick();
     void setLinkStatus(bool connected, const QString& text);
 

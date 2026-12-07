@@ -414,8 +414,8 @@ void GlView::paintGL()
     proj.perspective(19.0f, float(width()) / float(qMax(1, height())), qMax(.2f,m_dist-4.5f), m_dist+8.f);
 
     QMatrix4x4 view;
-    const float yawR   = qDegreesToRadians(m_yaw);
-    const float pitchR = qDegreesToRadians(m_pitch);
+    const float yawR   = qDegreesToRadians(m_topView ? 0.f : m_yaw);
+    const float pitchR = qDegreesToRadians(m_topView ? 89.9f : m_pitch);
     const QVector3D eye(m_dist * std::cos(pitchR) * std::sin(yawR),
                         m_dist * std::sin(pitchR),
                         m_dist * std::cos(pitchR) * std::cos(yawR));
@@ -466,7 +466,7 @@ void GlView::paintGL()
         for(int i=0;i<m_counts.size();++i){
             if (i == diffuser) diffuserStart = first;
             const bool cover = i == 0 || i == 3 || i == 4;
-            if (i == diffuser || (m_interiorVisible && cover)) {
+            if (i == diffuser || (m_interiorVisible && !m_topView && cover)) {
                 first += m_counts[i];
                 continue;
             }

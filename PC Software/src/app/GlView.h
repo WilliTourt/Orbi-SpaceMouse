@@ -27,6 +27,7 @@ public:
     // 设备姿态驱动：弧度或任意单位，内部只取方向
     void setJoystickPose(const orbi::core::OrbiFrame& frame);
     void setLedColors(const orbi::core::OrbiFrame::LedColors& colors);
+    void setTopView(bool on) { m_topView=on; update(); }
     void setDark(bool dark) { m_dark = dark; update(); }
     void setInteriorVisible(bool visible) { m_interiorVisible = visible; update(); }
     void setAutoSpin(bool on);
@@ -58,6 +59,7 @@ private:
     orbi::core::OrbiFrame::LedColors m_ledColors = orbi::core::OrbiFrame{}.ledColors;
     GLuint m_sceneTexture = 0;
     QSize m_textureSize;
+    bool m_topView = false;
     bool m_dark = false;
     bool m_interiorVisible = false;
     QPoint m_press;

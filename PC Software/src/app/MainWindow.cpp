@@ -1,4 +1,8 @@
 #include "MainWindow.h"
+#include "DeviceConfig.h"
+#include <QtEndian>
+#include <bit>
+#include <QColor>
 #include "GlView.h"
 #include "CurveView.h"
 #include "ProfileStore.h"
@@ -81,7 +85,9 @@ MainWindow::MainWindow(QWidget* parent)
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
     body->addWidget(buildSidebar(), 0);
-    body->addWidget(buildContent(), 1);
+    m_workspace = new QStackedWidget;
+    m_workspace->addWidget(buildContent());
+    body->addWidget(m_workspace, 1);
     v->addLayout(body, 1);
 
     setCentralWidget(root);
@@ -178,11 +184,18 @@ void MainWindow::connectDevice()
         [this](bool ok, const std::string&) {
             QMetaObject::invokeMethod(this, [this, ok] {
                 if (ok) {
+                    syncLighting(++m_lightGeneration);
                     setLinkStatus(true, QStringLiteral("已连接"));
                     return;
                 }
+                ++m_lightGeneration;
+                m_lightConfig.clear();
+                m_flashUntil=0;
+                m_previousKeys=0;
+                if(m_gl) m_gl->setLedColors({});
                 m_dev.close();
                 m_hasFrame = false;
+                m_battText->setText("电量 —");
                 m_axis.reset();
                 m_mapping.processButtons(0);
                 if (m_gl) m_gl->setJoystickPose({});
@@ -192,6 +205,60 @@ void MainWindow::connectDevice()
             }, Qt::QueuedConnection);
         });
     setLinkStatus(false, QStringLiteral("等待设备数据"));
+}
+
+void MainWindow::syncLighting(int generation)
+{
+    if(generation!=m_lightGeneration)return;
+    readLightingConfig(this,[this,generation](const QByteArray& cfg){
+        if(generation!=m_lightGeneration)return;
+        if(cfg.isEmpty()){
+            QTimer::singleShot(5000,this,[this,generation]{syncLighting(generation);});
+        } else {
+            m_lightConfig=cfg;
+        }
+    });
+}
+
+namespace {
+oc::OrbiFrame::LedColors lightingPreview(const QByteArray& blob,const oc::OrbiFrame& frame,
+                                         qint64 ms,float flash)
+{
+    oc::OrbiFrame::LedColors leds{};
+    const auto* cfg=reinterpret_cast<const quint8*>(blob.constData()+10);
+    if(!cfg[17])return leds;
+    const QColor plain=QColor::fromRgb(qFromLittleEndian<quint32>(cfg+28));
+    const QColor key=QColor::fromRgb(qFromLittleEndian<quint32>(cfg+40));
+    const float gamma=qBound(1.f,std::bit_cast<float>(qFromLittleEndian<quint32>(cfg+20)),4.f);
+    const float x=float(frame.axis[3])/350, y=float(frame.axis[4])/350;
+    const double tilt=.1+.9*std::min(1.f,std::hypot(x,y));
+    constexpr double tau=6.283185307;
+    for(int i=0;i<10;++i){
+        QColor c=plain;
+        double level=1;
+        const double phase=i/10.;
+        switch(cfg[32]){
+        case 1: level=.55-.45*std::cos(tau*(ms%3000)/3000.);break;
+        case 2: level=.575+.425*std::cos(tau*(phase-(ms%2000)/2000.));break;
+        case 3: case 4: case 6: {
+            double hue=phase;
+            if(cfg[32]==4) hue+=((ms/8)%256)/256.;
+            if(cfg[32]==6){hue+=.5+std::atan2(y,x)/tau;level=tilt;}
+            c=QColor::fromHsvF(hue-std::floor(hue),1,180./255.);
+            break;
+        }
+        case 5: level=tilt;break;
+        }
+        const double base[]={c.redF(),c.greenF(),c.blueF()};
+        const double overlay[]={key.redF(),key.greenF(),key.blueF()};
+        for(int ch=0;ch<3;++ch){
+            double signal=base[ch]*level*(1-flash)+overlay[ch]*flash;
+            double pwm=std::pow(signal,gamma)*cfg[18]/100.*cfg[24+ch]/255.;
+            leds[i][ch]=quint8(std::lround(255*std::pow(std::clamp(pwm,0.,1.),1./2.2)));
+        }
+    }
+    return leds;
+}
 }
 
 void MainWindow::onTick()
@@ -214,7 +281,16 @@ void MainWindow::onTick()
     if (has) {
         m_axis.process(f, m_axisOut);
         if (m_gl) {
-            m_gl->setLedColors(f.ledColors);
+            if(m_lightConfig.size()==120){
+                const auto* cfg=reinterpret_cast<const quint8*>(m_lightConfig.constData()+10);
+                const int duration=qFromLittleEndian<quint16>(cfg+36);
+                const int pressed=f.buttons & ~m_previousKeys;
+                const int sides=((pressed&7)?1:0) | ((pressed&56)?2:0);
+                if(cfg[33] && (sides&cfg[34]))m_flashUntil=nowMs+duration;
+                m_previousKeys=f.buttons;
+                const float flash=duration && cfg[33] ? std::clamp(float(m_flashUntil-nowMs)/duration,0.f,1.f):0.f;
+                m_gl->setLedColors(lightingPreview(m_lightConfig,f,nowMs,flash));
+            }
             m_gl->setJoystickPose(f);
         }
 
@@ -314,7 +390,7 @@ QWidget* MainWindow::buildTopBar()
     h->setContentsMargins(26, 0, 24, 0);
     h->setSpacing(10);
 
-    auto* name = new QLabel(QStringLiteral("Orbi SpaceMouse"));
+    auto* name = new QLabel(QStringLiteral("ORBI SPACEMOUSE"));
     name->setObjectName(QStringLiteral("DeviceName"));
     h->addWidget(name);
 
@@ -325,6 +401,13 @@ QWidget* MainWindow::buildTopBar()
 
     h->addStretch(1);
 
+    for(const auto& app:QStringList{"Blender","SolidWorks"}){
+        auto* icon=new QLabel;
+        icon->setPixmap(QPixmap(":/art/"+app.toLower()+".png").scaled(24,24,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+        icon->setToolTip(app);
+        h->addWidget(icon);
+    }
+    h->addSpacing(12);
     m_rateValue=new QLabel("0");
     h->addWidget(m_rateValue);
     h->addWidget(new QLabel("Hz"));
@@ -365,8 +448,8 @@ QWidget* MainWindow::buildSidebar()
     auto* group = new QButtonGroup(this);
     group->setExclusive(true);
 
-    for (int i = 0; i < m_pages.size(); ++i) {
-        auto* btn = new QPushButton(m_pages[i].title);
+    for (int i = 0; i < 3; ++i) {
+        auto* btn = new QPushButton(QStringList{"设备总览","摇杆","侧键"}[i]);
         btn->setObjectName(QStringLiteral("NavBtn"));
         btn->setCheckable(true);
         btn->setCursor(Qt::PointingHandCursor);
@@ -376,6 +459,19 @@ QWidget* MainWindow::buildSidebar()
         v->addWidget(btn);
         connect(btn, &QPushButton::clicked, this, [this, i] { goTo(i); });
     }
+
+    auto* configButton=new QPushButton(QStringLiteral("设备配置"));
+    configButton->setObjectName("NavBtn");
+    configButton->setCheckable(true);
+    group->addButton(configButton);
+    v->addWidget(configButton);
+    connect(configButton,&QPushButton::clicked,this,[this]{
+        if(m_workspace->count()==1) m_workspace->addWidget(createDeviceConfig(m_workspace,[this](const QByteArray& cfg){
+            ++m_lightGeneration;
+            m_lightConfig=cfg;
+        }));
+        m_workspace->setCurrentIndex(1);
+    });
 
     v->addStretch(1);
 
@@ -394,7 +490,20 @@ QWidget* MainWindow::buildSidebar()
     sh->addWidget(dot);
     sh->addWidget(m_linkLabel);
     sh->addStretch(1);
+    m_battText=new QLabel("电量 —");
+    m_battText->setObjectName("Dim");
+    v->addWidget(m_battText);
     v->addWidget(status);
+    auto updateBattery=[this]{
+        if(!m_hasFrame)return;
+        readDeviceBattery(this,[this](int percent){
+            m_battText->setText(percent>=0 && m_hasFrame ? QString("电量 %1%").arg(percent) : QString("电量 —"));
+        });
+    };
+    auto* batteryTimer=new QTimer(this);
+    connect(batteryTimer,&QTimer::timeout,this,updateBattery);
+    batteryTimer->start(60000);
+    QTimer::singleShot(3500,this,updateBattery);
 
     return w;
 }
@@ -408,15 +517,20 @@ QWidget* MainWindow::buildContent()
     auto* row = new QHBoxLayout(page);
     row->setContentsMargins(8,16,16,16);
     auto* center = new QVBoxLayout;
-    auto* modes = new QHBoxLayout;
+    m_modeBar=new QWidget;
+    auto* modes = new QHBoxLayout(m_modeBar);
     auto* group = new QButtonGroup(this);
     modes->addStretch();
     auto* views = new QStackedWidget;
+    m_views=views;
     auto* photo = new DevicePhoto;
     m_photo = photo;
     views->addWidget(photo);
     m_gl = new GlView;
     views->addWidget(m_gl);
+    m_keysPhoto=new DevicePhoto(true);
+    views->addWidget(m_keysPhoto);
+    m_keysPhoto->selected=[this](int part){goTo(part+1);};
     for(int i=0;i<2;++i){
         auto* b = new QPushButton(i ? "3D 模型" : "渲染图");
         b->setObjectName("Mode");
@@ -436,8 +550,24 @@ QWidget* MainWindow::buildContent()
     interior->setVisible(mode == 1);
     connect(interior,&QCheckBox::toggled,m_gl,&GlView::setInteriorVisible);
     connect(group,&QButtonGroup::idClicked,interior,[interior](int i){interior->setVisible(i == 1);});
-    center->addLayout(modes);
+    center->addWidget(m_modeBar);
     center->addWidget(views,1);
+    m_axisBar=new QWidget;
+    auto* axisStrip=new QHBoxLayout(m_axisBar);
+    axisStrip->addStretch();
+    auto* axes=new QButtonGroup(this);
+    for(const auto& axis:QStringList{"X","Y","Z","Rx","Ry","Rz"}){
+        auto* button=new QPushButton(axis);
+        button->setObjectName("Mode");
+        button->setCheckable(true);
+        int index=axes->buttons().size();
+        axes->addButton(button,index);
+        axisStrip->addWidget(button);
+        connect(button,&QPushButton::clicked,this,[this,index]{m_axisButtons[index]->click();});
+    }
+    axes->button(0)->setChecked(true);
+    axisStrip->addStretch();
+    center->addWidget(m_axisBar);
     row->addLayout(center,1);
 
     auto* panel = new QWidget;
@@ -554,6 +684,7 @@ QWidget* MainWindow::buildFeelPage()
         axisRow->addWidget(b);
     }
     rv->addLayout(axisRow);
+    for(auto* axis:m_axisButtons)axis->hide();
 
     connect(group, &QButtonGroup::idClicked, this, [this](int id) {
         m_editAxis = id;
@@ -767,6 +898,7 @@ QWidget* MainWindow::buildPlaceholderPage(const QString& title, const QString& d
 void MainWindow::goTo(int index)
 {
     if(index<0 || index>=m_pages.size())return;
+    m_workspace->setCurrentIndex(0);
     m_selected=index-1;
     m_panel->setVisible(index!=0);
     if(index){
@@ -774,7 +906,11 @@ void MainWindow::goTo(int index)
         m_stack->setCurrentIndex(index==1 ? 0 : 1);
         if(index>=2)m_actions->button(m_assign[index-2])->setChecked(true);
     }
-    m_nav[index]->setChecked(true);
+    m_nav[qMin(index,2)]->setChecked(true);
+    m_modeBar->setVisible(index==0);
+    m_axisBar->setVisible(index==1);
+    m_gl->setTopView(index==1);
+    m_views->setCurrentIndex(index==0 ? int(QSettings().value("view/model",false).toBool()) : index==1 ? 1 : 2);
     refreshLabels();
 }
 
@@ -786,6 +922,7 @@ void MainWindow::applyTheme(bool dark)
 }
 
 void MainWindow::refreshLabels(){
+    m_keysPhoto->setLabels({"","侧键 A · "+actionNames()[m_assign[0]],"侧键 B · "+actionNames()[m_assign[1]]},m_selected);
     m_photo->setLabels({"摇杆手感", "侧键 A · "+actionNames()[m_assign[0]],
         "侧键 B · "+actionNames()[m_assign[1]]},m_selected);
 }
