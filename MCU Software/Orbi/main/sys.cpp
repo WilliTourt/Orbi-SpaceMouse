@@ -75,7 +75,7 @@ bool Sys::start() {
     if (!_key2.begin()) SYS_E("key2: begin failed");
     SYS_I("keys: done");
 
-    // 5. calibrate right away, the stick is at rest on boot. (TODO: or detecting still state?)
+    // 5. calibrate right away, the stick is at rest on boot
     _enterState(State::SelfTest); // TODO: difference light between selftest and boot? 
     if (!_joy.begin()) {
         SYS_E("joy: sensor init failed");
@@ -84,14 +84,25 @@ bool Sys::start() {
         SYS_I("joy: sensors ok");
         _enterState(State::Calibrating);
         if (_joy.calibrate()) {
-            SYS_I("joy: calibrated");
-            if (!_cfg.get().calib_valid) {
-                _cfg.get().calib_valid = true;
-                _cfg.save();
-            }
+            // store what calibration measured: the magnet strength is a health
+            // figure the PC can show TODO: PC software tells whether the hardware still matches?
+            float br[3] = {};
+            float zero[6] = {};
+            _joy.getCalibration(br, zero);
+
+            UserConfig &uc = _cfg.get();
+            memcpy(uc.calib_br, br, sizeof(br));
+            memcpy(uc.calib_pose_zero, zero, sizeof(zero));
+            uc.calib_valid = true;
+            _cfg.save();
+
+            SYS_I("joy calibrated: br %.1f/%.1f/%.1f, zero %.3f/%.3f/%.3f",
+                  (double)br[0], (double)br[1], (double)br[2],
+                  (double)zero[0], (double)zero[1], (double)zero[2]);
+
             _enterState(State::Running);
         } else {
-            SYS_E("joy: calibration failed");
+            SYS_E("joy calibration failed");
             _enterState(State::Fault);
         }
     }

@@ -15,13 +15,21 @@ class Joystick {
         bool update();
 
         bool isCalibrated() const { return _calibrated; }
+
+        // calibration results for persistence
+        void getCalibration(float br[3], float zero[6]) const { _motion.getCalibration(br, zero); }
         bool sensorsOk() const;
 
         const Motion::Pose& getPose() const { return _pose; }
         const float* getSample() const { return _b; }
 
     private:
-        static constexpr uint16_t CALIB_SAMPLES = 1500;
+        // calibration only runs on a steady state: a window of samples
+        // has to stay within CALIB_MAX_PP_MT
+        static constexpr uint16_t CALIB_SAMPLES     = 500;
+        static constexpr uint16_t CALIB_SAMPLE_GAP_MS = 2;    // 500 * 2ms = 1s per window
+        static constexpr uint8_t  CALIB_TRIES         = 3;    // give up after about 3s (if not steady)
+        static constexpr float    CALIB_MAX_PP_MT = 0.02f; // peak to peak over a window
 
         bool _sample(float out[9]);
         

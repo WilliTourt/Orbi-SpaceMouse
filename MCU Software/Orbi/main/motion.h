@@ -13,8 +13,15 @@ class Motion {
         Motion();
         // ~Motion();
 
-        // Latest solve result, should be all zeros at resting pose
-        Pose getPose() { return _joystick_pose; };
+        // Latest solve result, relative to the calibrated zero
+        Pose getPose() {
+            Pose out = _joystick_pose;
+            for (int i = 0; i < 6; i++) ((float *)&out)[i] -= ((float *)&_pose_zero)[i];
+            return out;
+        };
+
+        // calibration results, written by calibrate() and kept by the caller
+        void getCalibration(float br[3], float zero[6]) const;
 
         // residual of the last update, for the debug log. Small means the pose
         // explains the reading, it is what the skip logic and logs look at
@@ -36,6 +43,7 @@ class Motion {
         // if the current pose already explains the measurement, then idle to not burn the cpu
         static constexpr float    SKIP_RESIDUAL     = 5.7f;
         static constexpr uint32_t STEADY_CHECK_EVERY = 5; // while steady, verify every Nth sample
+        Pose     _pose_zero = {};   // the pose that counts as "stick at rest"
         uint32_t _steady_ticks = 0;
         bool     _steady = false;
         float    _last_residual = 0.0f; // for the debug log only

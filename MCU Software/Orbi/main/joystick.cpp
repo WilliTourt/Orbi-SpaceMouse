@@ -1,5 +1,11 @@
 #include "joystick.h"
 
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "joy";
+
 // #include "esp_log.h"
 
 bool Joystick::begin() {
@@ -32,20 +38,50 @@ bool Joystick::_sample(float out[9]) {
 bool Joystick::calibrate() {
     float avg[9] = {};
 
-    for (uint16_t n = 0; n < CALIB_SAMPLES; n++) {
-        float sample[9];
-        if (!_sample(sample)) return false;
-        for (int i = 0; i < 9; i++) avg[i] += sample[i];
+    // only a quiet window is trustworthy, a moving stick would bake its
+    // position into the bias and make the whole device read off-centre
+    bool quiet = false;
+    for (uint8_t attempt = 0; (attempt < CALIB_TRIES && !quiet); attempt++) {
+        float sum[9] = {};
+        float low[9], high[9];
+
+        for (uint16_t n = 0; n < CALIB_SAMPLES; n++) {
+            float sample[9];
+            if (!_sample(sample)) return false;
+
+            for (int i = 0; i < 9; i++) {
+                sum[i] += sample[i];
+                if (n == 0 || sample[i] < low[i]) low[i] = sample[i];
+                if (n == 0 || sample[i] > high[i]) high[i] = sample[i];
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(CALIB_SAMPLE_GAP_MS));
+        }
+
+        float peak_peak_val = 0.0f;
+        for (int i = 0; i < 9; i++) {
+            const float channel_spread = high[i] - low[i];
+            if (channel_spread > peak_peak_val) peak_peak_val = channel_spread;
+        }
+
+        ESP_LOGI(TAG, "calib attempt %u: peak_peak_val %.4f mT (limit %.4f)",
+                 (unsigned)attempt, (double)peak_peak_val, (double)CALIB_MAX_PP_MT);
+
+        if (peak_peak_val <= CALIB_MAX_PP_MT) {
+            for (int i = 0; i < 9; i++) avg[i] = sum[i] / (float)CALIB_SAMPLES;
+            quiet = true;
+        }
     }
 
-    const float inv = 1.0f / (float)CALIB_SAMPLES;
-    for (int i = 0; i < 9; i++) {
-        avg[i] *= inv;
-        _b[i] = avg[i];
+    if (!quiet) {
+        ESP_LOGW(TAG, "calib failed, joystick not stable");
+        return false;
     }
+
+    for (int i = 0; i < 9; i++) _b[i] = avg[i];
 
     // Br, bias and the resting pose are all from this sample frame
-    _motion.begin(avg);
+    _motion.calibrate(avg);
     _pose = _motion.getPose();
     _calibrated = true;
 

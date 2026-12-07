@@ -64,7 +64,18 @@ void Motion::calibrate(float b_stable_meas[9]) {
             _b_bias[i][k] = b_stable_meas[i * 3 + k] - b_rest_predict[i][k];
         }
     }
+
+    // the bias is defined against the zero pose, so a resting frame solves to
+    // exactly zero by construction and there is no offset to estimate here
+    _pose_zero = Pose();
+    _joystick_pose = Pose();
 }
+
+void Motion::getCalibration(float br[3], float zero[6]) const {
+    for (int i = 0; i < 3; i++) br[i] = _mag[i].br;
+    for (int i = 0; i < 6; i++) zero[i] = ((const float *)&_pose_zero)[i];
+}
+
 
 void Motion::update(float b_meas[9]) {
     field b_meas_field[3];
