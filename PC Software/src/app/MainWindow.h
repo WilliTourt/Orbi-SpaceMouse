@@ -64,6 +64,7 @@ private:
     void applyTheme(bool dark);
     DevicePhoto* m_photo = nullptr;
     QWidget* m_panel = nullptr;
+    QWidget *m_pageFade=nullptr,*m_detailFade=nullptr,*m_viewsFade=nullptr;
     QVariantAnimation* m_inspectorSlide = nullptr;
     QButtonGroup* m_actions = nullptr;
     int m_assign[3][2] = {};
@@ -131,7 +132,6 @@ private:
     orbi::core::MappingEngine m_mapping;
     orbi::core::Profile       m_profile;
     orbi::core::AppWatcher    m_watcher;
-    QLabel*                   m_appLabel     = nullptr;
     qint64                    m_lastTick     = 0;
     qint64                    m_lastAppCheck = 0;
 

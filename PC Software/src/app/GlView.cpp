@@ -69,6 +69,7 @@ uniform mat4 uModel;
 uniform bool uDiffuser;
 uniform sampler2D uBehindLens;
 uniform bool uDark;
+uniform bool uOffline;
 uniform bool uMetal;
 uniform bool uFloor;
 uniform vec3  uLightDir;
@@ -181,6 +182,10 @@ void main()
         }
         vec3 lit=col+reflected;
         fragColor=vec4(lit/max(1.0,max(lit.r,max(lit.g,lit.b))),1);
+    }
+    if(uOffline){
+        float gray=dot(fragColor.rgb,vec3(.2126,.7152,.0722));
+        fragColor.rgb=vec3(mix(gray,uDark?.32:.68,.35));
     }
 }
 )";
@@ -566,6 +571,7 @@ void GlView::paintGL()
     }
     m_prog->setUniformValueArray("uLed",colors,10);
     m_prog->setUniformValue("uDark", m_dark);
+    m_prog->setUniformValue("uOffline", !isEnabled());
     m_prog->setUniformValue("uProj",  proj);
     m_prog->setUniformValue("uView",  view);
     const QMatrix4x4 neutral;
@@ -698,7 +704,5 @@ void GlView::mouseReleaseEvent(QMouseEvent* e)
 
 void GlView::wheelEvent(QWheelEvent* e)
 {
-    const float steps = e->angleDelta().y() / 120.0f;
-    m_dist = qBound(6.8f, m_dist * std::pow(0.92f, steps), 36.0f);
-    update();
+    e->ignore();
 }

@@ -9,6 +9,12 @@ class HoverButton : public QPushButton {
 public:
     explicit HoverButton(QWidget* parent=nullptr) : HoverButton(QString(),parent) {}
     explicit HoverButton(const QString& text,QWidget* parent=nullptr) : QPushButton(text,parent) {
+        press.setDuration(95);
+        press.setStartValue(0.);
+        press.setEndValue(1.);
+        connect(&press,&QVariantAnimation::valueChanged,this,[this]{update();});
+        connect(this,&QPushButton::pressed,this,[this]{press.setDirection(QAbstractAnimation::Forward);if(!press.state())press.start();});
+        connect(this,&QPushButton::released,this,[this]{press.setDirection(QAbstractAnimation::Backward);if(!press.state())press.start();});
         fade.setDuration(150);
         fade.setStartValue(0.);
         fade.setEndValue(1.);
@@ -22,7 +28,12 @@ protected:
         QStyleOptionButton opt;
         initStyleOption(&opt);
         const double t=isEnabled()?fade.currentValue().toDouble():0.;
+        if(objectName()=="Gear")opt.iconSize+=QSize(qRound(4*t),qRound(4*t));
         QPainter p(this);
+        const double inset=press.currentValue().toDouble();
+        p.translate(width()*.5,height()*.5);
+        p.scale(1.-.025*inset,1.-.045*inset);
+        p.translate(-width()*.5,-height()*.5);
         if(t<1.){
             opt.state &= ~QStyle::State_MouseOver;
             style()->drawControl(QStyle::CE_PushButton,&opt,&p,this);
@@ -38,5 +49,5 @@ private:
         fade.setDirection(hover?QAbstractAnimation::Forward:QAbstractAnimation::Backward);
         if(fade.state()!=QAbstractAnimation::Running)fade.start();
     }
-    QVariantAnimation fade;
+    QVariantAnimation fade,press;
 };

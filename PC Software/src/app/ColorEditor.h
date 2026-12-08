@@ -29,6 +29,7 @@ public:
         update();
     }
 protected:
+    void wheelEvent(QWheelEvent* event) override { event->ignore(); }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
@@ -46,12 +47,15 @@ protected:
         const double angle=qDegreesToRadians(135.0+270.0*value()/maximum());
         const QPointF thumb=center+QPointF(std::cos(angle),std::sin(angle))*radius;
         p.setPen(QPen(QColor("#35483f"),1.4));p.setBrush(Qt::white);
-        p.drawEllipse(thumb,4,4);
+        p.drawEllipse(thumb,isSliderDown()?6:4,isSliderDown()?6:4);
         p.setPen(hasFocus()?QColor("#32a389"):palette().color(QPalette::WindowText));
         p.drawText(rect(),Qt::AlignCenter,m_name);
     }
     void mousePressEvent(QMouseEvent* e) override {
-        if(e->button()==Qt::LeftButton){setFocus();pick(e->position());e->accept();}
+        if(e->button()==Qt::LeftButton){setFocus();setSliderDown(true);pick(e->position());update();e->accept();}
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if(e->button()==Qt::LeftButton){setSliderDown(false);update();e->accept();}
     }
     void mouseMoveEvent(QMouseEvent* e) override {
         if(e->buttons()&Qt::LeftButton)pick(e->position());
@@ -84,21 +88,23 @@ public:
         for(int i=0;i<3;++i){
             rings[i]=new ChannelRing(this);
             grid->addWidget(rings[i],1,i);
-            numbers[i]=new ConfigSpinBox<QSpinBox>;
+            numbers[i]=new ConfigSpinBox<QDoubleSpinBox>;
             numbers[i]->setObjectName("ChannelValue");
             numbers[i]->setButtonSymbols(QAbstractSpinBox::NoButtons);
             numbers[i]->setAlignment(Qt::AlignCenter);
             grid->addWidget(numbers[i],2,i);
             grid->setColumnStretch(i,1);
             connect(rings[i],&QDial::valueChanged,this,[this,i](int n){edit(i,n);});
-            connect(numbers[i],&QSpinBox::valueChanged,this,[this,i](int n){edit(i,n);});
+            connect(numbers[i],&QDoubleSpinBox::valueChanged,this,[this,i](double n){edit(i,qRound(hsv && i==0 && !degrees?qRadiansToDegrees(n):n));});
         }
         preview=new QLabel;
+        preview->setObjectName("ColorPreview");
         preview->setAlignment(Qt::AlignCenter);
         preview->setMinimumHeight(26);
         grid->addWidget(preview,3,0,1,3);
         setColor(Qt::black);
     }
+    void setDegrees(bool on){degrees=on;refresh();}
     QColor color() const {return rgb;}
     void setColor(QColor c) {
         rgb=c.toRgb();
@@ -135,8 +141,12 @@ private:
                 stops.append({k/12.,c});
             }
             rings[i]->setRange(0,hi);rings[i]->setValue(v[i]);rings[i]->setRamp(name,stops);
-            numbers[i]->setRange(0,hi);numbers[i]->setValue(v[i]);
-            numbers[i]->setSuffix(hsv?(i==0?"°":"%"):"");
+            const bool radians=hsv && i==0 && !degrees;
+            numbers[i]->setDecimals(radians?4:0);
+            numbers[i]->setSingleStep(radians?qDegreesToRadians(1.):1.);
+            numbers[i]->setRange(0,radians?qDegreesToRadians(double(hi)):hi);
+            numbers[i]->setValue(radians?qDegreesToRadians(double(v[i])):v[i]);
+            numbers[i]->setSuffix(hsv?(i==0?(degrees?"°":" rad"):"%"):"");
             numbers[i]->setAccessibleName(name);
         }
         const auto hex=rgb.name().toUpper();
@@ -144,11 +154,12 @@ private:
         const bool light=rgb.redF()*.299+rgb.greenF()*.587+rgb.blueF()*.114>.55;
         preview->setStyleSheet(QString("background:%1;color:%2;font-weight:600").arg(hex,light?"#16201c":"white"));
     }
+    bool degrees=false;
     bool hsv=false;
     QColor rgb;
     std::array<int,3> hsvValues{};
     std::array<ChannelRing*,3> rings{};
-    std::array<QSpinBox*,3> numbers{};
+    std::array<QDoubleSpinBox*,3> numbers{};
     QLabel* preview;
     QPushButton* mode;
 };

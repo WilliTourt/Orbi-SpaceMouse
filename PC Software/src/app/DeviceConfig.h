@@ -9,3 +9,5 @@ void readDeviceBattery(QWidget* context, std::function<void(int,bool)> received)
 void readLightingConfig(QWidget* context, ConfigReceived received);
 QWidget* createDeviceConfig(QWidget* parent, ConfigReceived received, bool lighting, QWidget* resetControls);
 void loadDeviceSnapshot(QWidget* page,const DeviceSnapshot& snapshot);
+
+void setConfigDegrees(QWidget* page,bool degrees);

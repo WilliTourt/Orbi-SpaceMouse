@@ -63,6 +63,12 @@ qt_add_executable(OrbiStudio WIN32
     src/app/Theme.h
 )
 
+set_property(SOURCE src/app/MainWindow.cpp src/app/main.cpp APPEND PROPERTY
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/Theme.h")
+set_property(SOURCE src/app/MainWindow.cpp src/app/GlView.cpp src/app/DeviceConfig.cpp APPEND PROPERTY
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/HoverButton.h")
+set_property(SOURCE src/app/DeviceConfig.cpp APPEND PROPERTY
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/ColorEditor.h")
 target_link_libraries(OrbiStudio PRIVATE windowsapp Qt6::Concurrent Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets OrbiCore)
 target_compile_options(OrbiStudio PRIVATE /utf-8)
 

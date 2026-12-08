@@ -1,3 +1,8 @@
+#include <QTime>
+#include <QCoreApplication>
+#include <QRegularExpression>
+#include <atomic>
+#include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
 #include "HoverButton.h"
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
@@ -9,7 +14,7 @@
 #include <QTabWidget>
 #include <QLineEdit>
 #include <QCheckBox>
-#include <QComboBox>
+#include "ConfigComboBox.h"
 #include "ColorEditor.h"
 #include <QMessageBox>
 #include <QScrollArea>
@@ -21,7 +26,11 @@
 #include <QPushButton>
 #include <QtEndian>
 #include <condition_variable>
+#include <thread>
 #include "DeviceConfig.h"
+#include <QSettings>
+#include <QElapsedTimer>
+#include <QtMath>
 
 namespace {
 using namespace winrt::Windows::Devices::Bluetooth;
@@ -40,11 +49,19 @@ void require(bool ok, const QString& message) { if (!ok) throw message; }
 void check(GattCommunicationStatus status) {
     require(status==GattCommunicationStatus::Success,QString("GATT 通信失败（%1）").arg(int(status)));
 }
+template<typename Operation>
+auto gattResult(const Operation& operation){
+    if(operation.wait_for(5s)==winrt::Windows::Foundation::AsyncStatus::Started){
+        operation.Cancel();
+        throw QString("蓝牙操作超时，请重试");
+    }
+    return operation.GetResults();
+}
 void write(const GattCharacteristic& c,const QByteArray& packet) {
     DataWriter writer;
     auto* start=reinterpret_cast<const uint8_t*>(packet.constData());
     writer.WriteBytes({start,start+packet.size()});
-    check(c.WriteValueAsync(writer.DetachBuffer(),GattWriteOption::WriteWithResponse).get());
+    check(gattResult(c.WriteValueAsync(writer.DetachBuffer(),GattWriteOption::WriteWithResponse)));
 }
 quint16 crc(const QByteArray& data) {
     quint16 value=0xffff;
@@ -77,7 +94,7 @@ struct Inbox {
     QByteArray wait(){
         std::unique_lock guard(lock);
         require(changed.wait_for(guard,6s,[&]{return invalid || result>0 ||
-            (result==0 && (expected!=1 || blob.size()==120));}),"设备应答超时，请重新读取");
+            (result==0 && (expected!=1 || blob.size()==120));}),"设备应答超时，请读取设备配置");
         require(!invalid,"配置分片顺序或长度错误");
         require(result==0,QString("设备拒绝操作，结果码 %1").arg(result));
         if(expected==1){
@@ -89,6 +106,26 @@ struct Inbox {
     }
 };
 struct Result { QString error,id; QByteArray config,status; };
+QString deviceSerial(QString id){
+    try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
+        auto service=gattResult(GattDeviceService::FromIdAsync(id.toStdWString()));
+        if(!service)return {};
+        auto dev=gattResult(BluetoothLEDevice::FromIdAsync(service.Session().DeviceId().Id()));
+        if(!dev)return {};
+        auto info=gattResult(dev.GetGattServicesForUuidAsync(GattServiceUuids::DeviceInformation()));
+        if(info.Status()!=GattCommunicationStatus::Success || !info.Services().Size())return {};
+        auto fields=gattResult(info.Services().GetAt(0).GetCharacteristicsForUuidAsync(GattCharacteristicUuids::SerialNumberString()));
+        if(fields.Status()!=GattCommunicationStatus::Success || !fields.Characteristics().Size())return {};
+        auto value=gattResult(fields.Characteristics().GetAt(0).ReadValueAsync(BluetoothCacheMode::Uncached));
+        if(value.Status()==GattCommunicationStatus::Success){
+            const QString serial=QString::fromLatin1(bytes(value.Value())).trimmed();
+            if(serial.size()==16 && serial.startsWith("ORBI") && serial.mid(4).contains(QRegularExpression("^[0-9A-Fa-f]{12}$")))return serial;
+        }
+    } catch(const winrt::hresult_error&) {} catch(const QString&) {}
+    return {};
+}
 using Edits = QMap<int,QByteArray>;
 Result exchange(QString previousId, Edits edits, QByteArray command){
     static std::mutex transaction;
@@ -97,19 +134,19 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
     try {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
-        auto devices=DeviceInformation::FindAllAsync(GattDeviceService::GetDeviceSelectorFromUuid(uuid(1))).get();
+        auto devices=gattResult(DeviceInformation::FindAllAsync(GattDeviceService::GetDeviceSelectorFromUuid(uuid(1))));
         require(devices.Size()<=1,"发现多个 Orbi 配置服务，请只连接目标设备");
         GattDeviceService service{nullptr};
         if(devices.Size()){
-            service=GattDeviceService::FromIdAsync(devices.GetAt(0).Id()).get();
+            service=gattResult(GattDeviceService::FromIdAsync(devices.GetAt(0).Id()));
         }
         if(!service){
-            auto paired=DeviceInformation::FindAllAsync(
-                BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).get();
+            auto paired=gattResult(DeviceInformation::FindAllAsync(
+                BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)));
             for(auto info:paired){
-                auto peripheral=BluetoothLEDevice::FromIdAsync(info.Id()).get();
+                auto peripheral=gattResult(BluetoothLEDevice::FromIdAsync(info.Id()));
                 if(!peripheral || peripheral.ConnectionStatus()!=BluetoothConnectionStatus::Connected) continue;
-                auto found=peripheral.GetGattServicesForUuidAsync(uuid(1),BluetoothCacheMode::Uncached).get();
+                auto found=gattResult(peripheral.GetGattServicesForUuidAsync(uuid(1),BluetoothCacheMode::Uncached));
                 if(found.Status()!=GattCommunicationStatus::Success || !found.Services().Size()) continue;
                 require(!service,"发现多个已连接的 Orbi，请只连接目标设备");
                 service=found.Services().GetAt(0);
@@ -117,8 +154,8 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
         }
         require(bool(service),"未发现 Orbi 配置服务，请确认设备已连接并运行配置固件");
         r.id=QString::fromWCharArray(service.DeviceId().c_str());
-        require(previousId.isEmpty() || previousId==r.id,"设备已更换，请重新读取配置");
-        auto chars=service.GetCharacteristicsAsync(BluetoothCacheMode::Uncached).get();
+        require(previousId.isEmpty() || previousId==r.id,"设备已更换，请重新读取设备配置");
+        auto chars=gattResult(service.GetCharacteristicsAsync(BluetoothCacheMode::Uncached));
         check(chars.Status());
         auto characteristic=[&](int n){
             for(auto c:chars.Characteristics()) if(c.Uuid()==uuid(n)) return c;
@@ -134,12 +171,15 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
             inbox->receive(false,bytes(args.CharacteristicValue()));
         });
         for(auto c:{cfg,resp})
-            check(c.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue::Notify).get());
-        auto snapshot=status.ReadValueAsync(BluetoothCacheMode::Uncached).get();
-        check(snapshot.Status());
-        r.status=bytes(snapshot.Value());
-        require(r.status.size()==16,"设备状态长度错误");
+            check(gattResult(c.WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue::Notify)));
+        auto readStatusSnapshot=[&]{
+            auto snapshot=gattResult(status.ReadValueAsync(BluetoothCacheMode::Uncached));
+            check(snapshot.Status());
+            r.status=bytes(snapshot.Value());
+            require(r.status.size()==16,"设备状态长度错误");
+        };
+        readStatusSnapshot();
         auto read=[&]{
             inbox->begin(1);
             write(cmd,QByteArray(1,1));
@@ -150,7 +190,22 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
             inbox->begin(opcode);
             write(cmd,command);
             inbox->wait();
-            if(opcode==6 || opcode==7) return r;
+            if(opcode==5 || opcode==6 || opcode==7) return r;
+            if(opcode==4){
+                // The command ACK starts calibration. The firmware publishes
+                // status once per second and saves coefficients before returning
+                // to Running or Idle. Skip the previous published status.
+                std::this_thread::sleep_for(1500ms);
+                const auto deadline=std::chrono::steady_clock::now()+60s;
+                for(;;){
+                    readStatusSnapshot();
+                    const int state=quint8(r.status[3]);
+                    require(state!=6,"设备标定失败，请保持摇杆静止后重试");
+                    if((state==4 || state==5) && (quint8(r.status[6])&0x08))break;
+                    require(std::chrono::steady_clock::now()<deadline,"等待标定完成超时，请读取设备配置确认结果");
+                    std::this_thread::sleep_for(1s);
+                }
+            }
         }
         r.config=read();
         if(!edits.isEmpty()){
@@ -245,15 +300,96 @@ void readLightingConfig(QWidget* context, ConfigReceived received){
 }
 
 namespace {
+struct LinkStatus { QByteArray bytes; QString signal; uint64_t address=0; };
+
+QString signalStrength(const GattDeviceService& service){
+    try {
+        const winrt::hstring key=L"System.Devices.Aep.SignalStrength";
+        auto properties=winrt::single_threaded_vector<winrt::hstring>({key});
+        auto info=gattResult(DeviceInformation::CreateFromIdAsync(service.Session().DeviceId().Id(),
+            properties,DeviceInformationKind::AssociationEndpoint));
+        if(info){
+            auto value=info.Properties().TryLookup(key);
+            if(value){
+                const int dbm=winrt::unbox_value<int32_t>(value);
+                if(dbm<0 && dbm>=-127)return QString("%1 dBm").arg(dbm);
+            }
+        }
+    } catch(const winrt::hresult_error&) {} catch(const QString&) {}
+    return {};
+}
+
+LinkStatus readStatus(QString id){
+    try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
+        auto service=GattDeviceService::FromIdAsync(id.toStdWString()).get();
+        if(!service)return {};
+        auto found=service.GetCharacteristicsForUuidAsync(uuid(6)).get();
+        if(found.Status()!=GattCommunicationStatus::Success || !found.Characteristics().Size())return {};
+        auto result=found.Characteristics().GetAt(0).ReadValueAsync(BluetoothCacheMode::Uncached).get();
+        if(result.Status()==GattCommunicationStatus::Success){
+            LinkStatus sample{bytes(result.Value()),signalStrength(service)};
+            auto peer=gattResult(BluetoothLEDevice::FromIdAsync(service.Session().DeviceId().Id()));
+            if(peer)sample.address=peer.BluetoothAddress();
+            return sample;
+        }
+    } catch(const winrt::hresult_error&) {} catch(const QString&) {}
+    return {};
+}
+
 class ConfigPage final : public QWidget {
     QString id;
     QByteArray pending;
     QVector<Field> fields;
     QFutureWatcher<Result> watcher;
+    QTimer poll;
+    Advertisement::BluetoothLEAdvertisementWatcher radio{nullptr};
+    std::shared_ptr<std::atomic<int>> radioSample;
+    uint64_t radioAddress=0;
+    void stopSignalScan(){
+        if(radio){try{radio.Stop();}catch(const winrt::hresult_error&){} radio=nullptr;}
+        radioAddress=0;
+        radioSample.reset();
+    }
+    void watchSignal(uint64_t address){
+        if(address==radioAddress)return;
+        stopSignalScan();
+        if(!address)return;
+        try {
+            radio=Advertisement::BluetoothLEAdvertisementWatcher();
+            auto latest=std::make_shared<std::atomic<int>>(0);
+            radio.Received([address,latest](auto const&,auto const& packet){
+                const int strength=packet.RawSignalStrengthInDBm();
+                if(packet.BluetoothAddress()==address && strength<0 && strength>=-127)latest->store(strength);
+            });
+            radio.Start();
+            radioAddress=address;
+            radioSample=latest;
+        } catch(const winrt::hresult_error&){stopSignalScan();}
+    }
+    QString serialDevice;
+    int serialGeneration=0;
+    std::function<void()> onEnter;
+    QFutureWatcher<LinkStatus> statusWatcher;
+    QByteArray currentConfig;
+    int pollGeneration=0;
+    bool preserveDraft=false;
+    bool retryEntryRead=false;
+    void showEvent(QShowEvent* event) override {
+        QWidget::showEvent(event);
+        if(onEnter){onEnter();poll.start(1000);}
+    }
+    void hideEvent(QHideEvent* event) override {
+        stopSignalScan();
+        poll.stop();
+        QWidget::hideEvent(event);
+    }
     int generation=0,requestGeneration=0;
 public:
+    QList<std::function<void(bool)>> unitControls;
     std::function<void(const DeviceSnapshot&)> populate;
-    void load(const DeviceSnapshot& snapshot){++generation;pending.clear();populate(snapshot);}
+    void load(const DeviceSnapshot& snapshot){retryEntryRead=false;++generation;preserveDraft=false;pending.clear();populate(snapshot);}
     ConfigPage(QWidget* parent, ConfigReceived received, bool lighting, QWidget* resetControls) : QWidget(parent) {
     auto* layout=new QVBoxLayout(this);
     auto* message=new QLabel("正在读取设备配置…");
@@ -284,6 +420,15 @@ public:
         body->setVisible(lighting == (title == "灯光"));
         return form;
     };
+    auto* about=page("关于");
+    column->insertWidget(0,about->parentWidget());
+    auto* firmware=new QLabel("—");
+    about->addRow("固件版本",firmware);
+    auto* serial=new QLabel;
+    serial->setObjectName("SerialNumber");
+    serial->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    about->addRow("序列号",serial);
+    about->addRow("软件版本",new QLabel(QCoreApplication::applicationVersion()));
     auto* form=page("摇杆");
     auto numeric=[&](QString label,int offset,int size,int lo,int hi,QString unit,int step=1){
         auto* spin=new ConfigSpinBox<QSpinBox>;
@@ -302,6 +447,26 @@ public:
         spin->setFixedWidth(146);
         form->addRow(label,spin);
         form->setAlignment(spin,Qt::AlignRight);
+        if(unit==" rad"){
+            auto render=[=](bool degrees){
+                const QSignalBlocker guard(spin);
+                const double factor=degrees?qRadiansToDegrees(1.):1.;
+                spin->setDecimals(degrees?digits+1:digits);
+                spin->setRange(lo*factor,hi*factor);
+                spin->setSingleStep(std::pow(10.,1-digits)*factor);
+                spin->setSuffix(degrees?"°":" rad");
+                spin->setValue(spin->property("radians").toDouble()*factor);
+            };
+            spin->setProperty("radians",lo);
+            unitControls.append(render);
+            connect(spin,&QDoubleSpinBox::valueChanged,this,[spin](double v){
+                spin->setProperty("radians",spin->suffix()=="°"?qDegreesToRadians(v):v);
+            });
+            fields.append({offset,4,[spin,render](auto b){
+                spin->setProperty("radians",double(real(b)));render(spin->suffix()=="°");
+            },[spin]{return integerBytes(std::bit_cast<quint32>(spin->property("radians").toFloat()),4);}});
+            return;
+        }
         fields.append({offset,4,[spin](auto b){spin->setValue(real(b));},
             [spin]{return integerBytes(std::bit_cast<quint32>(float(spin->value())),4);}});
     };
@@ -321,13 +486,14 @@ public:
         }});
     };
     auto choice=[&](QString label,int offset,QStringList names){
-        auto* combo=new QComboBox;combo->addItems(names);form->addRow(label,combo);
+        auto* combo=new ConfigComboBox;combo->addItems(names);form->addRow(label,combo);
         fields.append({offset,1,[combo](auto b){combo->setCurrentIndex(number(b));},
             [combo]{return integerBytes(combo->currentIndex(),1);}});
     };
     auto color=[&](QString label,int offset){
         auto* editor=new ColorEditor(label);
         form->addRow(editor);
+        unitControls.append([editor](bool degrees){editor->setDegrees(degrees);});
         fields.append({offset,4,[editor](auto raw){editor->setColor(QColor::fromRgb(number(raw)));},
             [editor]{return integerBytes(editor->color().rgb() & 0xffffff,4);}});
     };
@@ -368,16 +534,16 @@ public:
     form->setAlignment(nameField,Qt::AlignRight);
     fields.append({46,16,[name](auto b){name->setText(QString::fromUtf8(b.split('\0').first()));},
         [name]{return name->text().toUtf8().leftJustified(16,0);}});
-    auto* pairing=numeric("配对窗口",62,2,0,600," s");
+    auto* pairing=numeric("配对窗口时长",62,2,0,600," s");
     numeric("加密超时",64,2,500,30000," ms");
     form=page("电源");
     auto* charge=numeric("充电电流",66,2,300,1800," mA",100);
     form=page("状态");
     auto* statusSection=form->parentWidget();
     column->removeWidget(statusSection);
-    column->insertWidget(1,statusSection);
-    auto* badges=new QHBoxLayout;
-    badges->setSpacing(9);
+    column->insertWidget(2,statusSection);
+    auto* badges=new QGridLayout;
+    badges->setHorizontalSpacing(18);badges->setVerticalSpacing(14);
     QList<QLabel*> icons;
     const QStringList symbols={"run","usb","charge","lock","calib","pair","hid","lamp"};
     const QStringList captions={"运行","USB","充电","加密","标定","配对","HID","指示灯"};
@@ -386,70 +552,127 @@ public:
         badge->setFixedSize(34,34);
         badge->setAlignment(Qt::AlignCenter);
         badge->setPixmap(QIcon(":/art/status-"+symbols[i]+".svg").pixmap(QSize(22,22),devicePixelRatioF()));
-        auto* item=new QVBoxLayout;
-        item->setSpacing(4);
+        auto* item=new QHBoxLayout;
+        item->setSpacing(8);
         item->addWidget(badge,0,Qt::AlignHCenter);
         auto* label=new QLabel(captions[i]);
         label->setAlignment(Qt::AlignCenter);
         item->addWidget(label);
-        badges->addLayout(item);
+        item->addStretch();
+        badges->addLayout(item,i/4,i%4);
         icons.append(badge);
     }
-    badges->addStretch();
+
     form->addRow(badges);
-    const QStringList metrics={"运行时间","用户灯效","连接间隔","报告周期","传感器残差","配对窗口","磁铁剩磁","六轴零点"};
+
+    auto* rate=new QLabel("—");rate->setObjectName("HidReportRate");
+    auto* signal=new QLabel("—");
+    auto* output=new QCheckBox("启用鼠标与键盘映射");output->setObjectName("HostMapping");
+    output->setToolTip("将 Orbi 的轴与按键映射为系统鼠标和键盘输入");
+    form->addRow("主机输入",output);
+    const QStringList metrics={"运行时间","用户灯效","传感器残差","配对窗口","磁铁剩磁"};
     auto* grid=new QGridLayout;
     grid->setHorizontalSpacing(20);grid->setVerticalSpacing(12);
     QList<QLabel*> values;
     for(int i=0;i<metrics.size();++i){
-        int row=i<6?i/2:3+i-6;
-        int col=i<6?(i%2)*2:0;
-        auto* caption=new QLabel(metrics[i]);caption->setObjectName("SectionHeading");
+        int row=i/2+(i>=2?1:0);
+        int col=(i%2)*2;
+        auto* caption=new QLabel(metrics[i]);caption->setObjectName("StatusCaption");
         auto* value=new QLabel;value->setWordWrap(true);
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        grid->addWidget(caption,row,col);grid->addWidget(value,row,col+1,1,i<6?1:3);
+        grid->addWidget(caption,row,col);grid->addWidget(value,row,col+1,1,i+1<metrics.size()?1:3);
         values.append(value);
     }
+    auto* rateCaption=new QLabel("HID 报告率");
+    auto* signalCaption=new QLabel("蓝牙信号 (RSSI)");
+    rateCaption->setObjectName("StatusCaption");
+    signalCaption->setObjectName("StatusCaption");
+    grid->addWidget(rateCaption,1,0);
+    grid->addWidget(rate,1,1);
+    grid->addWidget(signalCaption,1,2);
+    grid->addWidget(signal,1,3);
     grid->setColumnStretch(1,1);grid->setColumnStretch(3,1);
     form->addRow(grid);
+    auto* zeroTitle=new QLabel("六轴零点");
+    zeroTitle->setObjectName("StatusCaption");
+    form->addRow(zeroTitle);
+    auto* offsets=new QGridLayout;
+    offsets->setHorizontalSpacing(14);
+    offsets->setVerticalSpacing(6);
+    offsets->addWidget(new QLabel("位移 (mm)"),1,0);
+    auto* rotationUnit=new QLabel;
+    offsets->addWidget(rotationUnit,2,0);
+    QList<QLabel*> zeroValues;
+    for(int axis=0;axis<3;++axis){
+        auto* header=new QLabel(QString(1,QChar('X'+axis)));
+        header->setAlignment(Qt::AlignRight);
+        offsets->addWidget(header,0,axis+1);
+        offsets->setColumnStretch(axis+1,1);
+        for(int row=1;row<=2;++row){
+            auto* value=new QLabel;
+            value->setAlignment(Qt::AlignRight);
+            value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            offsets->addWidget(value,row,axis+1);
+            zeroValues.append(value);
+        }
+    }
+    form->addRow(offsets);
+    auto* pairingNotice=new QLabel;
+    pairingNotice->setWordWrap(true);
+    column->insertWidget(2,pairingNotice);
+    pairingNotice->hide();
+    auto* pairingClock=new QTimer(this);
+    auto pairingElapsed=std::make_shared<QElapsedTimer>();
+    connect(pairingClock,&QTimer::timeout,this,[=]{
+        const int remaining=pairingNotice->property("seconds").toInt()-int(pairingElapsed->elapsed()/1000);
+        if(remaining<=0){pairingClock->stop();pairingNotice->hide();return;}
+        pairingNotice->setText(QString("已请求配对 · 预计剩余 %1 秒。重连后以设备状态为准。").arg(remaining));
+    });
+    auto* statusForm=form;
     form=page("维护");
     QList<QPushButton*> commands;
-    const QStringList labels={"恢复出厂配置","保存当前设备配置","重新标定","打开配对窗口","清除蓝牙绑定","重启设备"};
-    for(const auto& label:labels){auto* b=new HoverButton(label);b->setObjectName("Command");form->addRow(b);commands.append(b);}
+    const QMap<int,QString> labels={{2,"恢复出厂配置"},{4,"重新标定"},{5,"打开配对窗口"},{6,"清除蓝牙绑定"},{7,"重启设备"}};
+    for(auto it=labels.cbegin();it!=labels.cend();++it){
+        const QString label=it.value();
+        auto* button=new HoverButton(label);
+        button->setObjectName("Command");
+        auto* destination=label=="重新标定"?statusForm:form;
+        destination->addRow(button);
+        button->setProperty("opcode",it.key());
+        commands.append(button);
+    }
+    auto renderOffsets=[=,this](bool degrees){
+        rotationUnit->setText(degrees?"旋转 (°)":"旋转 (rad)");
+        if(currentConfig.isEmpty())return;
+        for(int i=0;i<6;++i){
+            double v=real(currentConfig.mid(94+i*4,4));
+            if(i>=3 && degrees)v=qRadiansToDegrees(v);
+            zeroValues[2*(i%3)+i/3]->setText(QString::number(v,'f',i<3?6:8));
+        }
+    };
+    unitControls.append(renderOffsets);
+    for(auto& update:unitControls)update(QSettings().value("view/degrees",false).toBool());
     auto* bottom=new QHBoxLayout;
-    auto* refresh=new HoverButton("重新读取");
+    auto* refresh=new HoverButton("读取设备配置");
     auto* save=new HoverButton("应用到设备");
-    bottom->setContentsMargins(0,6,12,8);
+    bottom->setContentsMargins(0,6,12,lighting?8:22);
     bottom->addStretch();bottom->addWidget(refresh);bottom->addWidget(save);layout->addLayout(bottom);
 
     auto run=[=,this](Edits edits,QByteArray cmd){
         if(watcher.isRunning())return;
-        requestGeneration=generation;
+        requestGeneration=++generation;
         pending=cmd;
         for(auto* group:deviceSections)group->setEnabled(false);refresh->setEnabled(false);save->setEnabled(false);
-        message->setText(!cmd.isEmpty()?"正在发送设备命令…":edits.isEmpty()?"正在读取设备配置…":"正在写入并校验…");
+        message->setText(cmd==QByteArray(1,char(4))?"正在标定，请保持摇杆静止…":!cmd.isEmpty()?"正在发送设备命令…":edits.isEmpty()?"正在读取设备配置…":"正在写入并校验…");
         watcher.setFuture(QtConcurrent::run(exchange,id,edits,cmd));
     };
-    populate=[=,this](const DeviceSnapshot& r){
-        refresh->setEnabled(true);
-        if(r.config.isEmpty()){
-            id.clear();save->setEnabled(false);
-            for(auto* value:values)value->setText("—");
-            for(auto* icon:icons){icon->setStyleSheet("background:#e4e8e6;color:#687570;border-radius:10px;");icon->setToolTip("等待读取");}
-            for(auto* group:deviceSections)group->setEnabled(false);
-            message->setText("等待同步设备配置");return;
-        }
-        id=r.id;
-        for(auto& f:fields){
-            f.show(r.config.mid(10+f.offset,f.size));
-            f.displayed=f.value();
-        }
+    auto showStatus=[=](const DeviceSnapshot& r){
         const auto& s=r.status;
         const QStringList states={"启动","自检","标定中","配对中","运行","待机","故障"};
         const QStringList led={"灭","待机","配对","就绪","标定","低电","充电","错误"};
         const int bits=quint8(s[6]);
         const QStringList active={"USB 已插入","正在充电","链路已加密","标定有效","配对窗口已开启","HID 已订阅"};
-        const QStringList inactive={"USB 未插入","未充电","链路未加密","尚未标定","配对窗口已关闭","HID 未订阅"};
+        const QStringList inactive={"USB 未插入","未充电","链路未加密","尚未标定","当前未收到配对广播","HID 未订阅"};
         auto badge=[&](int i,const QString& text,const char* color){
             icons[i]->setToolTip(text);icons[i]->setAccessibleName(text);
             icons[i]->setStyleSheet(QString("background:%1;color:white;border-radius:10px;").arg(color));
@@ -462,30 +685,117 @@ public:
         }
         badge(7,"指示灯 · "+led.value(light,"未知"),light==7?"#a73f47":light==5?"#96601c":light?"#16736b":"#687570");
         const QStringList modes={"常亮单色","单色呼吸","单色呼吸波","静态彩虹","旋转彩虹","单色跟随倾斜","彩虹跟随倾斜"};
-        QStringList magnets,zero;
+        QStringList magnets;
         for(int i=0;i<3;++i)magnets<<QString::number(real(r.config.mid(82+i*4,4)),'f',1);
-        for(int i=0;i<6;++i)zero<<QString::number(real(r.config.mid(94+i*4,4)),'g',4);
+        rate->setToolTip(QString("主机实际收到的 HID 报告数（每秒）\n设备报告周期 %1 ms · 蓝牙连接间隔 %2")
+            .arg(quint8(s[15])).arg(s[14]?QString("%1 ms").arg(quint8(s[14])):QString("无链路")));
         const QStringList readings={QString("%1 分钟").arg(number(s.mid(8,2))),modes.value(quint8(s[5]),"未知"),
-            s[14]?QString("%1 ms").arg(quint8(s[14])):QString("无链路"),QString("%1 ms").arg(quint8(s[15])),
-            QString::number(real(s.mid(10,4)),'f',2),(bits&16)?QString("剩余 %1 秒").arg(quint8(s[7])):QString("已关闭"),
-            magnets.join("   /   ")+" mT",zero.count("0")==6?QString("各轴偏移均为 0"):zero.join("   /   ")};
+            QString::number(real(s.mid(10,4)),'f',2),(bits&16)?QString("剩余 %1 秒").arg(quint8(s[7])):QString("当前未在配对"),
+            magnets.join("   /   ")+" mT"};
         for(int i=0;i<values.size();++i)values[i]->setText(readings[i]);
-        message->setText(QString("%1　·　固件 %2.%3.%4").arg(pending.isEmpty()?"已同步设备配置":"设备已确认命令")
-            .arg(quint8(s[0])).arg(quint8(s[1])).arg(quint8(s[2])));
+    };
+    populate=[=,this](const DeviceSnapshot& r){
+        if(r.config.isEmpty()){
+            firmware->setText("—");
+            ++serialGeneration;
+            serialDevice.clear();
+            serial->setText("—");
+        } else if(!lighting && serialDevice!=r.id){
+            serialDevice=r.id;
+            const int ticket=++serialGeneration;
+            serial->setText("读取中…");
+            auto* lookup=new QFutureWatcher<QString>(this);
+            connect(lookup,&QFutureWatcher<QString>::finished,this,[this,lookup,serial,ticket]{
+                const QString value=lookup->result();
+                lookup->deleteLater();
+                if(ticket==serialGeneration)serial->setText(value.isEmpty()?"未读取到":value);
+            });
+            lookup->setFuture(QtConcurrent::run(deviceSerial,r.id));
+        }
+        refresh->setEnabled(true);
+        if(r.config.isEmpty()){
+            stopSignalScan();signal->setText("—");signal->setToolTip({});
+            id.clear();save->setEnabled(false);
+            for(auto* value:values)value->setText("—");
+            for(auto* value:zeroValues)value->setText("—");
+            for(auto* icon:icons){icon->setStyleSheet("background:#e4e8e6;color:#687570;border-radius:10px;");icon->setToolTip("等待读取");}
+            for(auto* group:deviceSections)group->setEnabled(false);
+            message->setText("等待同步设备配置");return;
+        }
+        pairingClock->stop();pairingNotice->hide();
+        if(id!=r.id){stopSignalScan();signal->setText("—");signal->setToolTip({});}
+        id=r.id;
+        for(auto& f:fields){
+            const auto draft=f.value();
+            const bool edited=preserveDraft && !f.displayed.isEmpty() && draft!=f.displayed;
+            f.show(r.config.mid(10+f.offset,f.size));
+            f.displayed=f.value();
+            if(edited)f.show(draft);
+        }
+        currentConfig=r.config;
+        renderOffsets(QSettings().value("view/degrees",false).toBool());
+        showStatus(r);
+        const auto& s=r.status;
+        const QString version=QString("%1.%2.%3").arg(quint8(s[0])).arg(quint8(s[1])).arg(quint8(s[2]));
+        firmware->setText(version);
+        const QString feedback=pending==QByteArray(1,char(4))?"标定完成，已读取剩磁和六轴零点":pending.isEmpty()?"已同步设备配置":"设备已确认命令";
+        message->setText(lighting?feedback+"　·　固件 "+version:feedback);
         for(auto* group:deviceSections)group->setEnabled(true);save->setEnabled(true);
     };
     QObject::connect(&watcher,&QFutureWatcher<Result>::finished,this,[=,this]{
         if(requestGeneration!=generation)return;
         const auto r=watcher.result();refresh->setEnabled(true);
-        if(!r.error.isEmpty()){message->setText(r.error);return;}
+        if(!r.error.isEmpty()){
+            if(!pending.isEmpty() && pending[0]==5){
+                if(!id.isEmpty()){pairingClock->stop();pairingNotice->hide();}
+            }
+            if(retryEntryRead && pending.isEmpty() && isVisible()){
+                retryEntryRead=false;
+                const int ticket=generation;
+                QTimer::singleShot(800,this,[=,this]{if(ticket==generation && isVisible())run({},{});});
+            }
+            message->setText(r.error);return;
+        }
         if(r.config.isEmpty()){message->setText("设备已确认命令。重新连接后可读取配置。");return;}
+        retryEntryRead=false;
         const DeviceSnapshot snapshot{r.config,r.status,r.id};
-        populate(snapshot);received(snapshot);
+        populate(snapshot);preserveDraft=false;received(snapshot);
     });
+    if(!lighting){
+        onEnter=[=,this]{
+            if(watcher.isRunning())return;
+            retryEntryRead=true;
+            preserveDraft=true;
+            run({},{});
+        };
+        connect(&poll,&QTimer::timeout,this,[this]{
+            if(id.isEmpty() || watcher.isRunning() || statusWatcher.isRunning())return;
+            pollGeneration=generation;
+            statusWatcher.setFuture(QtConcurrent::run(readStatus,id));
+        });
+        connect(&statusWatcher,&QFutureWatcher<LinkStatus>::finished,this,[=,this]{
+            if(!isVisible() || generation!=pollGeneration || currentConfig.isEmpty())return;
+            const auto sample=statusWatcher.result();
+            if(sample.address)watchSignal(sample.address);
+            const int live=radioSample?radioSample->exchange(0):0;
+            if(live){
+                signal->setText(QString("%1 dBm").arg(live));
+                signal->setToolTip("最近一次蓝牙广播 · "+QTime::currentTime().toString("HH:mm:ss"));
+            } else if(!sample.signal.isEmpty() && !signal->toolTip().startsWith("最近一次蓝牙广播")){
+                signal->setText(sample.signal);
+                signal->setToolTip("Windows 最近报告的信号强度，可能为缓存值");
+            }
+            const auto& status=sample.bytes;
+            if(status.size()==16){
+                showStatus({currentConfig,status,id});
+                if(quint8(status[6])&16){pairingClock->stop();pairingNotice->hide();}
+            }
+        });
+    }
     auto dirty=[this]{return std::any_of(fields.begin(),fields.end(),[](const Field& f){return f.value()!=f.displayed;});};
     QObject::connect(refresh,&QPushButton::clicked,this,[=,this]{
-        if(save->isEnabled() && dirty() && QMessageBox::question(this,"重新读取","放弃尚未写入的修改？")!=QMessageBox::Yes)return;
-        id.clear();run({},{});
+        if(save->isEnabled() && dirty() && QMessageBox::question(this,"读取设备配置","放弃尚未写入的修改？")!=QMessageBox::Yes)return;
+        retryEntryRead=false;preserveDraft=false;id.clear();run({},{});
     });
     QObject::connect(save,&QPushButton::clicked,this,[=,this]{
         if(!lighting && name->text().toUtf8().size()>16){message->setText("设备名称最多为 16 个 UTF-8 字节。");return;}
@@ -496,13 +806,19 @@ public:
         run(edits,{});
     });
     for(int i=0;i<commands.size();++i)QObject::connect(commands[i],&QPushButton::clicked,this,[=,this]{
-        if(dirty()){message->setText("请先写入修改，或重新读取以放弃修改。");return;}
-        const int opcode=i+2;
+        if(dirty()){message->setText("请先写入修改，或读取设备配置以放弃修改。");return;}
+        const int opcode=commands[i]->property("opcode").toInt();
         if(opcode==2 || opcode==6 || opcode==7){
-            if(QMessageBox::question(this,labels[i],"确认"+labels[i]+"？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            if(QMessageBox::question(this,labels.value(opcode),"确认"+labels.value(opcode)+"？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         }
         QByteArray cmd(1,char(opcode));
-        if(opcode==5)cmd+=integerBytes(pairing->value(),2);
+        if(opcode==5){
+            cmd+=integerBytes(pairing->value(),2);
+            pairingNotice->setProperty("seconds",pairing->value()?pairing->value():60);
+            pairingElapsed->start();
+            pairingNotice->setText("正在请求打开配对窗口…");
+            pairingNotice->show();pairingClock->start(1000);
+        }
         run({},cmd);
     });
     populate({});
@@ -514,4 +830,8 @@ QWidget* createDeviceConfig(QWidget* parent, ConfigReceived received, bool light
 }
 void loadDeviceSnapshot(QWidget* page,const DeviceSnapshot& snapshot){
     if(page)static_cast<ConfigPage*>(page)->load(snapshot);
+}
+
+void setConfigDegrees(QWidget* page,bool degrees){
+    if(page)for(auto& update:static_cast<ConfigPage*>(page)->unitControls)update(degrees);
 }
