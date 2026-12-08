@@ -28,27 +28,47 @@ class Motion {
         float getResidual() const { return _last_residual; };
 
         // setup, call while the joystick is untouched
-        void begin(float b_stable_meas[9]);
+        void begin(float b_stable_meas[9], uint32_t now_ms);
 
         // Solves each magnet's Br, its field sign and the bias
         // between measurement and model prediction.
         // Safe to call again at runtime to re-zero
-        void calibrate(float b_stable_meas[9]);
+        void calibrate(float b_stable_meas[9], uint32_t now_ms);
 
         // Takes single sample and runs the LM solver, moving
         // _joystick_pose towards the pose that fits the reading
         void update(float b_meas[9], uint32_t now_ms);
 
+        enum class ZeroRecordStatus : uint8_t {
+            Idle,
+            Pending, // waiting for the stick to be steady
+            Done,    // zero captured, see getCalibration
+            Timeout  // stick never steady
+        };
+
+        ZeroRecordStatus getZeroRecordStatus() const { return _zero_state; }
+
     private:
+
         // below SLOWDOWN_RESIDUAL threshold means the reading is already explained
         // and slow down the solver
-        static constexpr float    SLOWDOWN_RESIDUAL  = 1.5f;  // rest residual is about 0.4， moving 1 ~ 3
+        static constexpr float    SLOWDOWN_RESIDUAL  = 0.8f;  // rest residual is about 0.4， moving 1 ~ 3
         static constexpr float    SLOWDOWN_STEP      = 0.025f; // mm / rad per solve， resting is almost below 0.02
-        static constexpr uint32_t SLOWDOWN_PERIOD_MS = 400;   // 2.5 solves per second
+        static constexpr uint32_t SLOWDOWN_PERIOD_MS = 160;   // 6.25 solves per second
 
+        // the zero capture starts when calibrate() runs and waits for the stick
+        // to settle, a stick held in the air simply times out
+        static constexpr uint32_t ZERO_CAPTURE_TIMEOUT_MS = 10000;
+        static constexpr uint8_t  ZERO_CAPTURE_QUIET      = 10; // 10 quiet samples in a row
+
+        ZeroRecordStatus _zero_state = ZeroRecordStatus::Idle;
+        uint32_t   _zero_start_ms = 0;
+        uint8_t    _zero_quiet_count = 0;
         Pose     _pose_zero = {};   // the pose that counts as "stick at rest"
-        uint32_t _last_solve_ms = 0;
+
         bool     _slowed = false;
+        
+        uint32_t _last_solve_ms = 0;
         float    _last_residual = 0.0f;
         float    _last_step = 0.0f;     // how far the last solve moved
 
@@ -97,6 +117,7 @@ class Motion {
         field _b_bias[3];
 
         float _calcBr(float bz, float R, float L);
+        void _recordAutoZero(uint32_t now_ms);
 
         // single magnet to single sensor
         void _solveForward(const uint8_t mag_idx, const uint8_t sensor_idx,

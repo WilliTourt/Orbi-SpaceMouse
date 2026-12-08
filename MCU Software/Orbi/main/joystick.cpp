@@ -82,7 +82,20 @@ bool Joystick::calibrate() {
     for (int i = 0; i < 9; i++) _b[i] = avg[i];
 
     // Br, bias and the resting pose are all from this sample frame
-    _motion.calibrate(avg);
+    _motion.calibrate(avg, (uint32_t)(esp_timer_get_time() / 1000));
+
+    while (_motion.getZeroRecordStatus() == Motion::ZeroRecordStatus::Pending) {
+        vTaskDelay(pdMS_TO_TICKS(CALIB_ZERO_POLL_MS));
+        if (!_sample(_b)) return false;
+
+        _motion.update(_b, (uint32_t)(esp_timer_get_time() / 1000));
+    }
+
+    if (_motion.getZeroRecordStatus() != Motion::ZeroRecordStatus::Done) {
+        // the stick never steady, the bias is still valid but the zero not changed
+        ESP_LOGW(TAG, "calib: zero not captured, stick not steady");
+    }
+
     _pose = _motion.getPose();
     _calibrated = true;
 

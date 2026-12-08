@@ -36,11 +36,11 @@ Motion::Motion() {
     }
 }
 
-void Motion::begin(float b_stable_meas[9]) {
-    calibrate(b_stable_meas);
+void Motion::begin(float b_stable_meas[9], uint32_t now_ms) {
+    calibrate(b_stable_meas, now_ms);
 }
 
-void Motion::calibrate(float b_stable_meas[9]) {
+void Motion::calibrate(float b_stable_meas[9], uint32_t now_ms) {
     const float br[3] = {
         _calcBr(b_stable_meas[2], CFG_MAGNET_RADIUS, CFG_MAGNET_LENGTH),
         _calcBr(b_stable_meas[5], CFG_MAGNET_RADIUS, CFG_MAGNET_LENGTH),
@@ -68,13 +68,32 @@ void Motion::calibrate(float b_stable_meas[9]) {
         }
     }
 
-    // the bias is defined against the zero pose, so a resting frame solves to
-    // exactly zero by construction and there is no offset to estimate here
     _pose_zero = Pose();
     _joystick_pose = Pose();
 
     _slowed = false;
     _last_step = 0.0f;
+
+    _zero_state = ZeroRecordStatus::Pending;
+    _zero_start_ms = now_ms;
+    _zero_quiet_count = 0;
+}
+
+void Motion::_recordAutoZero(uint32_t now_ms) {
+    if ((uint32_t)(now_ms - _zero_start_ms) >= ZERO_CAPTURE_TIMEOUT_MS) {
+        _zero_state = ZeroRecordStatus::Timeout;
+        return;
+    }
+
+    if (!_slowed) { // slowed means quiet
+        _zero_quiet_count = 0;
+        return;
+    }
+
+    if (++_zero_quiet_count >= ZERO_CAPTURE_QUIET) {
+        _pose_zero = _joystick_pose;
+        _zero_state = ZeroRecordStatus::Done;
+    }
 }
 
 void Motion::getCalibration(float br[3], float zero[6]) const {
@@ -108,11 +127,14 @@ void Motion::update(float b_meas[9], uint32_t now_ms) {
         if (step_abs > step_max) step_max = step_abs;
     }
     _last_step = step_max;
-    _last_solve_ms = now_ms;
 
-    // slow down when the reading is explained and the pose has
-    // settled, otherwise keep solving every sample
+    // slow down when the reading is explained and the pose has been steady,
+    // otherwise keep solving every sample
     _slowed = (_last_residual < SLOWDOWN_RESIDUAL && _last_step < SLOWDOWN_STEP);
+
+    // a calibration checks the zero, this runs on every sample until it ends
+    if (_zero_state == ZeroRecordStatus::Pending) _recordAutoZero(now_ms);
+    _last_solve_ms = now_ms;
 }
 
 

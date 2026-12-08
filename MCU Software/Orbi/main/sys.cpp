@@ -520,7 +520,7 @@ void Sys::joyLoop() {
 
     for (;;) {
         
-        // sys asked for a recalibration
+        // sys asked for a recalibration, it returns once the zero is captured
         if (ulTaskNotifyTake(pdTRUE, 0) > 0) {
             Message calib = {};
             calib.src = Message::Source::Joystick;
