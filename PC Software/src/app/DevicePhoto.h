@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "HoverButton.h"
 #include <QWidget>
 #include <QPainter>
 #include <QPushButton>
@@ -14,7 +15,7 @@ public:
         silhouette=photo.toImage();
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         for (int i=0;i<4;++i) {
-            auto* b=new QPushButton(this);
+            auto* b=new HoverButton(this);
             buttons[i]=b;
             b->setVisible(!keys || i==1 || i==2);
             b->setCheckable(true);

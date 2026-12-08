@@ -4,6 +4,7 @@
 #include <QString>
 #include <QKeySequence>
 #include <QVector>
+#include "DeviceConfig.h"
 
 #include <atomic>
 #include <mutex>
@@ -29,6 +30,7 @@ class QProgressBar;
 class QLineEdit;
 class QKeySequenceEdit;
 class QButtonGroup;
+class QVariantAnimation;
 
 class MainWindow : public QMainWindow
 {
@@ -62,6 +64,7 @@ private:
     void applyTheme(bool dark);
     DevicePhoto* m_photo = nullptr;
     QWidget* m_panel = nullptr;
+    QVariantAnimation* m_inspectorSlide = nullptr;
     QButtonGroup* m_actions = nullptr;
     int m_assign[3][2] = {};
     int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
@@ -87,7 +90,8 @@ private:
 
     void connectDevice();
     void syncLighting(int generation);
-    QByteArray m_lightConfig;
+    DeviceSnapshot m_snapshot;
+    QWidget* m_manageConfig=nullptr;
     int m_lightGeneration = 0;
     qint64 m_flashUntil = 0;
     quint8 m_previousKeys = 0;

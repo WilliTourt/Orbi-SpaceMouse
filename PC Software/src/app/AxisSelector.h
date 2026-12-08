@@ -1,4 +1,5 @@
 #pragma once
+#include "HoverButton.h"
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -14,7 +15,7 @@ public:
     explicit AxisSelector(QWidget* parent=nullptr,bool overlay=false) : QWidget(parent), drawPhoto(!overlay) {
         const QStringList names={"X","Y","Z","Rx","Ry","Rz"};
         for (int i=0;i<6;++i) {
-            auto* b=new QPushButton(names[i],this);
+            auto* b=new HoverButton(names[i],this);
             buttons[i]=b;
             b->setFixedSize(40,40);
             b->setCheckable(true);

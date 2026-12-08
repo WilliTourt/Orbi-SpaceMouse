@@ -1,7 +1,9 @@
+#include "HoverButton.h"
 #include "MainWindow.h"
 #include "DeviceConfig.h"
 #include "AxisSelector.h"
 #include <QGridLayout>
+#include <QVariantAnimation>
 #include <QProgressBar>
 #include <QLineEdit>
 #include <QKeySequenceEdit>
@@ -9,7 +11,6 @@
 #include <QMessageBox>
 #include <QShortcut>
 #include <QtEndian>
-#include <bit>
 #include <QColor>
 #include "GlView.h"
 #include "CurveView.h"
@@ -25,6 +26,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QGraphicsOpacityEffect>
 #include <QButtonGroup>
 #include <QSlider>
 #include <QCheckBox>
@@ -50,6 +52,62 @@ using namespace orbi::theme;
 namespace oc = orbi::core;
 
 namespace {
+constexpr int sidebarWidth = 155;
+constexpr int inspectorWidth = 350;
+
+class DeviceViews final : public QStackedWidget {
+    QLabel overlay{this};
+    QVariantAnimation fade;
+public:
+    DeviceViews(){
+        overlay.hide();
+        overlay.setAlignment(Qt::AlignCenter);
+        overlay.setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto* opacity=new QGraphicsOpacityEffect(&overlay);
+        overlay.setGraphicsEffect(opacity);
+        fade.setDuration(220);
+        fade.setStartValue(1.);
+        fade.setEndValue(0.);
+        fade.setEasingCurve(QEasingCurve::InOutSine);
+        connect(&fade,&QVariantAnimation::valueChanged,this,[opacity](const QVariant& v){opacity->setOpacity(v.toDouble());});
+        connect(&fade,&QVariantAnimation::finished,this,[this]{overlay.hide();overlay.clear();});
+    }
+    void switchView(int index,bool dissolve){
+        if(index==currentIndex())return;
+        const QPixmap old=dissolve && isVisible()?grab():QPixmap{};
+        fade.stop();
+        overlay.hide();
+        setCurrentIndex(index);
+        if(old.isNull())return;
+        overlay.setPixmap(old);
+        overlay.setGeometry(rect());
+        overlay.raise();
+        overlay.show();
+        fade.start();
+    }
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QStackedWidget::resizeEvent(event);
+        overlay.setGeometry(rect());
+    }
+};
+
+// Reveal a fixed-width page without reflowing its form during the slide.
+class SlidingColumn : public QWidget {
+public:
+    SlidingColumn(QWidget* content, Qt::Edge edge) : m_content(content), m_edge(edge) {
+        content->setParent(this);
+    }
+protected:
+    void resizeEvent(QResizeEvent*) override {
+        const int x = m_edge == Qt::LeftEdge ? width() - m_content->width() : 0;
+        m_content->setGeometry(x, 0, m_content->width(), height());
+    }
+private:
+    QWidget* m_content;
+    Qt::Edge m_edge;
+};
+
 const QStringList& actionNames() {
     static const QStringList names={"无动作","鼠标左键","鼠标右键","鼠标中键","Esc","退格","撤销","自定义快捷键"};
     return names;
@@ -109,12 +167,29 @@ MainWindow::MainWindow(QWidget* parent)
     grid->setSpacing(0);
     m_header=buildTopBar();
     grid->addWidget(m_header,0,0,1,3);
-    m_sidebar=buildSidebar();
+    m_sidebar=new SlidingColumn(buildSidebar(),Qt::LeftEdge);
     grid->addWidget(m_sidebar,1,0);
     m_workspace=new QStackedWidget;
     m_workspace->addWidget(buildContent());
     grid->addWidget(m_workspace,1,1);
     grid->addWidget(m_panel,1,2,2,1);
+    m_inspectorSlide=new QVariantAnimation(this);
+    m_inspectorSlide->setStartValue(0.);
+    m_inspectorSlide->setEndValue(1.);
+    m_inspectorSlide->setDuration(260);
+    m_inspectorSlide->setEasingCurve(QEasingCurve::InOutCubic);
+    auto layoutColumns=[this](double t){
+        const int left=qRound(sidebarWidth*(1-t));
+        const int right=qRound(inspectorWidth*t);
+        m_sidebar->setFixedWidth(left);
+        m_sidebar->setVisible(left>0 && (m_page<=5));
+        m_panel->setFixedWidth(right);
+        m_panel->setVisible(right>0);
+    };
+    connect(m_inspectorSlide,&QVariantAnimation::valueChanged,this,[layoutColumns](const QVariant& value){
+        layoutColumns(value.toDouble());
+    });
+    layoutColumns(0);
     grid->setColumnStretch(1,1);
     grid->setRowStretch(1,1);
     m_footer=new QWidget;
@@ -133,10 +208,12 @@ MainWindow::MainWindow(QWidget* parent)
     status->addWidget(m_linkLabel);
     foot->addWidget(badge);
     foot->addStretch();
-    m_gear=new QPushButton;
+    m_gear=new HoverButton;
     m_gear->setIcon(QIcon(":/art/settings.svg"));
     m_gear->setIconSize(QSize(25,25));
     m_gear->setFixedSize(40,40);
+    // Keep the home-page status row when the gear is hidden or reparented.
+    badge->setMinimumHeight(m_gear->height());
     m_gear->setAccessibleName("软件设置");
     m_gear->setToolTip("OrbiStudio 设置");
     m_gear->setObjectName("Gear");
@@ -249,7 +326,9 @@ void MainWindow::connectDevice()
                     return;
                 }
                 ++m_lightGeneration;
-                m_lightConfig.clear();
+                m_snapshot={};
+                loadDeviceSnapshot(m_manageConfig,m_snapshot);
+                loadDeviceSnapshot(m_light,m_snapshot);
                 m_flashUntil=0;
                 m_previousKeys=0;
                 if(m_gl) m_gl->setLedColors({});
@@ -271,12 +350,14 @@ void MainWindow::connectDevice()
 void MainWindow::syncLighting(int generation)
 {
     if(generation!=m_lightGeneration)return;
-    readLightingConfig(this,[this,generation](const QByteArray& cfg){
+    readLightingConfig(this,[this,generation](const DeviceSnapshot& snapshot){
         if(generation!=m_lightGeneration)return;
-        if(cfg.isEmpty()){
+        if(snapshot.config.isEmpty()){
             QTimer::singleShot(5000,this,[this,generation]{syncLighting(generation);});
         } else {
-            m_lightConfig=cfg;
+            m_snapshot=snapshot;
+            loadDeviceSnapshot(m_manageConfig,snapshot);
+            loadDeviceSnapshot(m_light,snapshot);
         }
     });
 }
@@ -290,7 +371,9 @@ oc::OrbiFrame::LedColors lightingPreview(const QByteArray& blob,const oc::OrbiFr
     if(!cfg[17])return leds;
     const QColor plain=QColor::fromRgb(qFromLittleEndian<quint32>(cfg+28));
     const QColor key=QColor::fromRgb(qFromLittleEndian<quint32>(cfg+40));
-    const float gamma=qBound(1.f,std::bit_cast<float>(qFromLittleEndian<quint32>(cfg+20)),4.f);
+    // The picker supplies display RGB. Gamma and white balance calibrate the
+    // physical LEDs, while the monitor preview only needs a brightness scale.
+    const double brightness=std::pow(std::min(1.,cfg[18]/100.),1./2.2);
     const float x=float(frame.axis[3])/350, y=float(frame.axis[4])/350;
     const double tilt=.1+.9*std::min(1.f,std::hypot(x,y));
     constexpr double tau=6.283185307;
@@ -313,9 +396,8 @@ oc::OrbiFrame::LedColors lightingPreview(const QByteArray& blob,const oc::OrbiFr
         const double base[]={c.redF(),c.greenF(),c.blueF()};
         const double overlay[]={key.redF(),key.greenF(),key.blueF()};
         for(int ch=0;ch<3;++ch){
-            double signal=base[ch]*level*(1-flash)+overlay[ch]*flash;
-            double pwm=std::pow(signal,gamma)*cfg[18]/100.*cfg[24+ch]/255.;
-            leds[i][ch]=quint8(std::lround(255*std::pow(std::clamp(pwm,0.,1.),1./2.2)));
+            const double signal=base[ch]*level*(1-flash)+overlay[ch]*flash;
+            leds[i][ch]=quint8(std::lround(255*brightness*std::clamp(signal,0.,1.)));
         }
     }
     return leds;
@@ -342,15 +424,15 @@ void MainWindow::onTick()
     if (has) {
         m_axis.process(f, m_axisOut);
         if (m_gl) {
-            if(m_lightConfig.size()==120){
-                const auto* cfg=reinterpret_cast<const quint8*>(m_lightConfig.constData()+10);
+            if(m_snapshot.config.size()==120){
+                const auto* cfg=reinterpret_cast<const quint8*>(m_snapshot.config.constData()+10);
                 const int duration=qFromLittleEndian<quint16>(cfg+36);
                 const int pressed=f.buttons & ~m_previousKeys;
                 const int sides=((pressed&7)?1:0) | ((pressed&56)?2:0);
                 if(cfg[33] && (sides&cfg[34]))m_flashUntil=nowMs+duration;
                 m_previousKeys=f.buttons;
                 const float flash=duration && cfg[33] ? std::clamp(float(m_flashUntil-nowMs)/duration,0.f,1.f):0.f;
-                m_gl->setLedColors(lightingPreview(m_lightConfig,f,nowMs,flash));
+                m_gl->setLedColors(lightingPreview(m_snapshot.config,f,nowMs,flash));
             }
             m_gl->setJoystickPose(f);
         }
@@ -415,7 +497,7 @@ void MainWindow::setLinkStatus(bool connected, const QString& text)
         m_connected=connected;
         m_photo->setConnected(connected);
         m_gl->setEnabled(connected);
-        m_gl->setGuides(connected && (m_page==0 || m_page==4));
+        m_gl->setGuides(connected && m_page<=4 && m_page!=1);
         if(!connected && m_page>=1 && m_page<=4)goTo(0);
         if(m_page==0)m_views->setCurrentIndex(m_viewToggle->isChecked()?1:0);
     }
@@ -466,7 +548,7 @@ QWidget* MainWindow::buildTopBar()
     h->setContentsMargins(32, 10, 30, 4);
     h->setSpacing(10);
 
-    m_back=new QPushButton("←");
+    m_back=new HoverButton("←");
     m_back->setObjectName("Mode");
     m_back->setAccessibleName("返回");
     connect(m_back,&QPushButton::clicked,this,[this]{goTo(m_page==6 ? m_returnPage : 0);});
@@ -480,7 +562,7 @@ QWidget* MainWindow::buildTopBar()
     auto* group=new QButtonGroup(this);
     const QStringList names={"通用","SolidWorks","Blender"};
     for(int i=0;i<names.size();++i){
-        auto* button=new QPushButton;
+        auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
         button->setCheckable(true);
         button->setAccessibleName(names[i]);
@@ -502,14 +584,16 @@ QWidget* MainWindow::buildTopBar()
     views->setSpacing(1);
     apps->setContentsMargins(0,0,0,0);
     views->addWidget(m_profiles);
-    m_viewToggle=new QPushButton;
+    m_viewToggle=new HoverButton;
     m_viewToggle->setObjectName("ViewToggle");
     m_viewToggle->setCheckable(true);
-    m_viewToggle->setChecked(QSettings().value("view/model",false).toBool());
+    m_viewToggle->setChecked(true);
     m_viewToggle->setFixedSize(36,30);
+    auto togglePolicy=m_viewToggle->sizePolicy();
+    togglePolicy.setRetainSizeWhenHidden(true);
+    m_viewToggle->setSizePolicy(togglePolicy);
     m_viewToggle->setIconSize(QSize(24,24));
-    connect(m_viewToggle,&QPushButton::clicked,this,[this](bool model){
-        QSettings().setValue("view/model",model);
+    connect(m_viewToggle,&QPushButton::clicked,this,[this]{
         goTo(0);
     });
     views->addWidget(m_viewToggle,0,Qt::AlignRight);
@@ -542,7 +626,7 @@ QWidget* MainWindow::buildSettings(){
     const int current=qBound(0,QSettings().value("view/corners",2).toInt(),2);
     for(const auto& label:QStringList{"矩形","小圆","大圆"}){
         const int id=shapes->buttons().size();
-        auto* b=new QPushButton(label);
+        auto* b=new HoverButton(label);
         b->setObjectName("ShapeChoice");
         b->setCheckable(true);
         shapes->addButton(b,id);
@@ -583,12 +667,12 @@ QWidget* MainWindow::buildSettings(){
 
 QWidget* MainWindow::buildSidebar(){
     auto* w=new QWidget;
-    w->setFixedWidth(155);
+    w->setFixedWidth(sidebarWidth);
     auto* box=new QVBoxLayout(w);
     box->setContentsMargins(22,0,0,0);
     box->addStretch();
     for(const QString& title:QStringList{"交互配置","设备管理"}){
-        auto* b=new QPushButton(title);
+        auto* b=new HoverButton(title);
         b->setObjectName("NavBtn");
         b->setCheckable(true);
         box->addWidget(b);
@@ -606,7 +690,7 @@ QWidget* MainWindow::buildContent()
     auto* row = new QHBoxLayout(page);
     row->setContentsMargins(8,16,16,16);
     auto* center = new QVBoxLayout;
-    m_views=new QStackedWidget;
+    m_views=new DeviceViews;
     m_photo=new DevicePhoto;
     m_gl=new GlView;
     connect(m_gl,&GlView::backgroundClicked,this,[this]{if(m_page>=1 && m_page<=4)goTo(0);});
@@ -628,14 +712,17 @@ QWidget* MainWindow::buildContent()
     overlay->setContentsMargins(0,0,0,0);
     m_modelAxes=new AxisSelector(m_gl,true);
     overlay->addWidget(m_modelAxes);
+    connect(m_gl,&GlView::orbitFinished,this,[this]{
+        m_modelAxes->setVisible(m_page==1 && m_viewToggle->isChecked() && m_gl->axisViewReady());
+    });
     m_modelAxes->selected=m_selector->selected;
     center->addWidget(m_views);
     row->addLayout(center,1);
 
     auto* panel = new QWidget;
     panel->setObjectName("Inspector");
-    panel->setFixedWidth(350);
-    m_panel = panel;
+    panel->setFixedWidth(inspectorWidth);
+    m_panel = new SlidingColumn(panel,Qt::RightEdge);
     auto* side = new QVBoxLayout(panel);
     side->setContentsMargins(16,18,16,16);
     auto* heading = new QHBoxLayout;
@@ -663,7 +750,7 @@ QWidget* MainWindow::buildContent()
     });
     m_actions = new QButtonGroup(this);
     for(int i=0;i<actionNames().size();++i){
-        auto* b = new QPushButton(actionNames()[i]);
+        auto* b = new HoverButton(actionNames()[i]);
         b->setCheckable(true);
         b->setObjectName("Action");
         list->addWidget(b);
@@ -690,7 +777,7 @@ QWidget* MainWindow::buildContent()
     hint->addStretch();
     m_stack->addWidget(prompt);
     side->addWidget(m_stack,1);
-    m_apply=new QPushButton("应用");
+    m_apply=new HoverButton("应用");
     m_apply->setObjectName("Apply");
     side->addWidget(m_apply);
     connect(m_apply,&QPushButton::clicked,this,[this]{
@@ -823,7 +910,7 @@ QWidget* MainWindow::buildAxisReset(){
     auto* target=new QComboBox;
     target->addItems({"通用","SolidWorks","Blender"});
     resetRow->addWidget(target);
-    auto* reset=new QPushButton("恢复此配置的六轴参数");
+    auto* reset=new HoverButton("恢复此配置的六轴参数");
     reset->setObjectName("Mode");
     resetRow->addWidget(reset);
     resetRow->addStretch();
@@ -842,10 +929,13 @@ QWidget* MainWindow::buildAxisReset(){
 }
 
 QWidget* MainWindow::configPage(bool lighting){
-    return createDeviceConfig(this,[this](const QByteArray& config){
+    auto* page=createDeviceConfig(this,[this](const DeviceSnapshot& snapshot){
         ++m_lightGeneration;
-        m_lightConfig=config;
+        m_snapshot=snapshot;
     },lighting,lighting?nullptr:buildAxisReset());
+    if(!lighting)m_manageConfig=page;
+    loadDeviceSnapshot(page,m_snapshot);
+    return page;
 }
 
 void MainWindow::goTo(int index){
@@ -853,6 +943,7 @@ void MainWindow::goTo(int index){
     const bool editing=index>=1 && index<=4;
     const bool settings=index==6;
     const bool same=m_page==index;
+    const int previous=m_page;
     m_page=index;
     m_selected=editing ? index-1 : -1;
     m_back->setVisible(editing || settings);
@@ -864,10 +955,20 @@ void MainWindow::goTo(int index){
     const QString switchText=model?"切换到渲染图":"切换到 3D 模型";
     m_viewToggle->setToolTip(switchText);
     m_viewToggle->setAccessibleName(switchText);
-    m_sidebar->setVisible(index==0 || index==5);
+    m_sidebar->setEnabled(!editing);
+    m_panel->setEnabled(editing);
+    if(!same && previous<=4 && index<=4 && isVisible()){
+        m_inspectorSlide->setDirection(editing?QAbstractAnimation::Forward:QAbstractAnimation::Backward);
+        const int end=editing?m_inspectorSlide->duration():0;
+        if(m_inspectorSlide->currentTime()!=end && m_inspectorSlide->state()!=QAbstractAnimation::Running)
+            m_inspectorSlide->start();
+    } else if(!same || !isVisible()){
+        m_inspectorSlide->stop();
+        m_inspectorSlide->setCurrentTime(editing?m_inspectorSlide->duration():0);
+        m_sidebar->setVisible(index==0 || index==5);
+    }
     m_footer->setVisible(!settings);
     m_gear->setVisible(!editing && !settings);
-    m_panel->setVisible(editing);
     m_nav[0]->setChecked(index==0);
     m_nav[1]->setChecked(index==5);
     if(index==5 && !m_manage){
@@ -909,12 +1010,14 @@ void MainWindow::goTo(int index){
     if(settings)m_workspace->setCurrentWidget(m_preferences);
     else m_workspace->setCurrentIndex(0);
     int view=model?1:0;
-    if(index==2 || index==3)view=2;
+    const bool buttons=index==2 || index==3;
+    if(buttons && !model)view=2;
     if(index==1 && !model)view=3;
-    m_gl->setGuides(m_connected && (index==0 || index==4));
+    m_gl->setButtonView(buttons && model);
+    m_gl->setGuides(m_connected && index<=4 && index!=1);
     m_gl->setTopView(index==1 && model);
-    m_modelAxes->setVisible(index==1 && model);
-    m_views->setCurrentIndex(view);
+    m_modelAxes->setVisible(index==1 && model && m_gl->axisViewReady());
+    static_cast<DeviceViews*>(m_views)->switchView(view,!model && m_views->currentIndex()!=1 && previous<=4 && index<=4);
     m_apply->setVisible(index==2 || index==3);
     if(index==1){
         if(!same){m_editAxis=-1;m_selector->clearSelection();m_modelAxes->clearSelection();}

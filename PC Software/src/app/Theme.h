@@ -227,6 +227,7 @@ inline QString colors(bool dark,int corners=2)
         #SectionHeading {font-size:14px;font-weight:600;color:%5;padding-bottom:8px;}
         QCheckBox {spacing:10px;padding:7px 5px;}
         QComboBox,QSpinBox,QDoubleSpinBox {padding:7px 26px 7px 12px;min-height:18px;}
+        
         QLineEdit#ActionSearch {padding:8px 12px;}
         QPushButton#Apply {padding:12px 20px;}
         QCheckBox::indicator {width:15px;height:15px;border:1px solid %5;border-radius:1px;background:transparent;}
@@ -237,7 +238,20 @@ inline QString colors(bool dark,int corners=2)
     css+=QStringLiteral(R"QSS(
         QPushButton,QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit,#StatusBadge {background:%2;color:%3;border:none;border-radius:%1px;}
         QSpinBox QLineEdit,QDoubleSpinBox QLineEdit,QKeySequenceEdit QLineEdit {background:transparent;}
+        QWidget#NameField {background:%2;border:none;border-radius:%1px;}
+        QLineEdit#DeviceNameInput {background:transparent;color:%3;border:none;padding:0;}
         QComboBox {combobox-popup:0;}
+        QComboBox::drop-down {subcontrol-origin:border;subcontrol-position:center right;width:28px;border:none;background:transparent;margin-right:4px;}
+        QSpinBox::up-button,QDoubleSpinBox::up-button,QSpinBox::down-button,QDoubleSpinBox::down-button {
+            subcontrol-origin:border;width:26px;height:14px;margin-right:4px;border:0;background:transparent;
+        }
+        QSpinBox::up-button,QDoubleSpinBox::up-button {subcontrol-position:top right;margin-top:3px;}
+        QSpinBox::down-button,QDoubleSpinBox::down-button {subcontrol-position:bottom right;margin-bottom:3px;}
+        QSpinBox::up-arrow,QDoubleSpinBox::up-arrow {image:url(:/art/step-up.svg);width:11px;height:7px;}
+        QSpinBox::down-arrow,QDoubleSpinBox::down-arrow,QComboBox::down-arrow {image:url(:/art/step-down.svg);width:11px;height:7px;}
+        QSpinBox#ChannelValue {padding:6px 3px;}
+        QSpinBox#ChannelValue::up-button,QSpinBox#ChannelValue::down-button {width:0;height:0;margin:0;}
+
         QComboBox QAbstractItemView,QComboBoxPrivateContainer {background-color:%4;color:%3;border:none;outline:0;selection-background-color:%5;selection-color:%3;}
         QComboBox QAbstractItemView::item {padding:7px 12px;background:%4;color:%3;}
         QComboBox QAbstractItemView::item:selected {background:%5;color:%3;}
@@ -247,6 +261,8 @@ inline QString colors(bool dark,int corners=2)
         QPushButton#ShapeChoice:focus,QPushButton:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus {background-color:%5;}
         QPushButton#ShapeChoice:checked:focus {background:#126c69;}
     )QSS").arg(radius).arg(dark?"#394140":"#e9eeeb",dark?"#f1f5f3":"#23312d",dark?"#303836":"#f8faf9",dark?"#436158":"#d5e9df");
+    css+=QStringLiteral("QPushButton:hover:!checked {background-color:%1;} QPushButton:checked:hover {background-color:%2;}")
+        .arg(dark?"#39534e":"#d5e9e2",dark?"#277e77":"#267f79");
     return css;
 }
 

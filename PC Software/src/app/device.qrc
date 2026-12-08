@@ -1,4 +1,12 @@
 <RCC><qresource prefix="/">
+<file>art/status-run.svg</file>
+<file>art/status-usb.svg</file>
+<file>art/status-charge.svg</file>
+<file>art/status-lock.svg</file>
+<file>art/status-calib.svg</file>
+<file>art/status-pair.svg</file>
+<file>art/status-hid.svg</file>
+<file>art/status-lamp.svg</file>
 <file>art/blender.png</file>
 <file>art/solidworks.png</file>
 <file>art/device.png</file>
@@ -21,4 +29,6 @@
 <file>art/cube.svg</file>
 <file>art/photo.svg</file>
 <file>art/check.svg</file>
+<file>art/step-up.svg</file>
+<file>art/step-down.svg</file>
 </qresource></RCC>

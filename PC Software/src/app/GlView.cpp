@@ -1,3 +1,4 @@
+#include "HoverButton.h"
 #include <QPainter>
 #include "GlView.h"
 
@@ -59,13 +60,14 @@ uniform vec3 uBase;
 uniform int uPick;
 uniform vec3 uLed[10];
 uniform bool uEmitter;
-uniform sampler2D uScene;
+uniform int uShellPart;
 const vec2 locations[10] = vec2[10](
     vec2(-.460,-.797),vec2(.460,-.797),vec2(.797,-.460),vec2(.920,0),
     vec2(.797,.460),vec2(.460,.797),vec2(-.460,.797),vec2(-.797,.460),
     vec2(-.920,0),vec2(-.797,-.460));
 uniform mat4 uModel;
-uniform bool uAcrylic;
+uniform bool uDiffuser;
+uniform sampler2D uBehindLens;
 uniform bool uDark;
 uniform bool uMetal;
 uniform bool uFloor;
@@ -127,29 +129,58 @@ void main()
         vec3 delta = vec3(locations[i].x,-.1112,locations[i].y) - vLocal;
         float d2 = dot(delta,delta);
         if (d2 < nearest) { nearest = d2; emitter = i; }
-        float attenuation = .024/(.012+d2);
+        float attenuation = .040/(.034+d2);
         scatter += uLed[i]*attenuation;
         vec3 direction = mat3(uModel)*delta * inversesqrt(max(d2,.00001));
         direct += uLed[i]*attenuation*max(dot(N,direction),0.0);
     }
-    if (uAcrylic) {
-        vec2 dimensions = vec2(textureSize(uScene,0));
-        vec2 uv = gl_FragCoord.xy/dimensions;
-        vec2 stepUV = vec2(.0035 * dimensions.y) / dimensions;
-        vec3 transmitted = vec3(0);
-        float total = 0;
-        for(int x=-2;x<=2;++x) for(int y=-2;y<=2;++y) {
-            vec2 offset=vec2(x,y);
-            float weight=exp(-dot(offset,offset)*.45);
-            transmitted+=texture(uScene,uv+offset*stepUV).rgb*weight;
-            total+=weight;
-        }
-        float rim = pow(1.0-abs(dot(N,V)),3.0);
-        fragColor = vec4(transmitted/total*.63 + .48*scatter + vec3(.045+.17*rim+.1*spec),1);
+    if (uDiffuser) {
+        // Spread light along the guide while retaining each package's bright core.
+        vec2 tangentOffset = vLocal.xz - locations[emitter];
+        vec2 tangent = normalize(vec2(-locations[emitter].y,locations[emitter].x));
+        float along = dot(tangentOffset,tangent);
+        float halo = exp(-along*along/.014);
+        vec3 lamp = uLed[emitter];
+        float grazing = 1.0-clamp(dot(N,V),0.0,1.0);
+        // Fine concentric ridges of the printed clear guide. Filter the bands
+        // at their projected pixel footprint so they fade smoothly when zoomed out.
+        float rings=length(vLocal.xz)*72.0;
+        float detail=1.0-smoothstep(.18,.68,fwidth(rings));
+        float ridge=cos(6.283185*rings)*detail;
+        float haze=.38+.20*grazing*grazing+.045*ridge;
+        vec3 surface=vec3(.52+.22*hemi+.16*diff+.10*ridge);
+        vec2 pixel=1.0/vec2(textureSize(uBehindLens,0));
+        vec2 uv=gl_FragCoord.xy*pixel;
+        vec2 blur=pixel*clamp(0.019/max(fwidth(vLocal.x)+fwidth(vLocal.z),.0001),1.3,6.0);
+        vec3 through=.24*texture(uBehindLens,uv).rgb;
+        through+=.19*(texture(uBehindLens,uv+blur).rgb+texture(uBehindLens,uv-blur).rgb
+                     +texture(uBehindLens,uv+vec2(blur.x,-blur.y)).rgb
+                     +texture(uBehindLens,uv+vec2(-blur.x,blur.y)).rgb);
+        vec3 glow=scatter*.55+lamp*(.23+.78*halo);
+        // As the guide lights up, reserve display headroom for the emitted
+        // color. Keep the ridges and the scene behind them visible at low light.
+        float intensity=max(glow.r,max(glow.g,glow.b));
+        vec3 substrate=mix(through,surface,haze);
+        vec3 lit=substrate/(1.0+3.0*intensity)+glow;
+        fragColor=vec4(lit/max(1.0,max(lit.r,max(lit.g,lit.b))),1.0);
     } else if (uEmitter) {
-        fragColor = vec4(uLed[emitter],1);
+        vec3 lamp = uLed[emitter];
+        float peak = max(lamp.r,max(lamp.g,lamp.b));
+        fragColor = vec4(lamp*min(1.35,1.0/max(peak,.001)),1);
     } else {
-        fragColor = vec4(col + direct*(.12+.25*uBase),1.0);
+        vec3 reflected = vec3(0);
+        if(uShellPart==0 || uShellPart==3){
+            float radius=length(vLocal.xz);
+            float exposure=(1.0-smoothstep(.05,.32,abs(radius-1.05)))
+                          *(1.0-smoothstep(.04,.37,abs(vLocal.y-.025)));
+            float facing=1.0-clamp(dot(N,V),0.0,1.0);
+            // The polished lower lip picks up the ring over a wider angle
+            // than the comparatively matte upper housing.
+            float lip=uShellPart==0 ? 1.0-smoothstep(.18,.39,vLocal.y) : .27;
+            reflected=exposure*(direct*.55+scatter*(.22+.60*lip+.20*facing));
+        }
+        vec3 lit=col+reflected;
+        fragColor=vec4(lit/max(1.0,max(lit.r,max(lit.g,lit.b))),1);
     }
 }
 )";
@@ -178,6 +209,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         for(const QLine& line:lines){
+            if(line.isNull())continue;
             p.setPen(QPen(QColor("#859994"),1));p.drawLine(line);
             p.setPen(QPen(Qt::white,1.5));p.setBrush(QColor("#126c69"));p.drawEllipse(line.p1(),4,4);
         }
@@ -193,7 +225,7 @@ void GlView::setLabels(const QStringList& labels,int active){
 void GlView::setGuides(bool visible){
     m_guides=visible;
     m_leaders->setVisible(visible);
-    for(auto b:m_labels)b->setVisible(visible);
+    for(int i=0;i<4;++i)m_labels[i]->setVisible(visible && (!m_buttonView || i==1 || i==2));
     update();
 }
 void GlView::positionGuides(const QMatrix4x4& transform){
@@ -204,6 +236,7 @@ void GlView::positionGuides(const QMatrix4x4& transform){
     const auto oldLines=leaders->lines;
     std::array<QRect,4> placed{};
     for(int i=0;i<4;++i){
+        if(m_labels[i]->isHidden()){leaders->lines[i]={};continue;}
         auto ndc=transform.map(i==0?m_joystickPose.map(anchors[i]):anchors[i]);
         QPoint dot(qRound((1+ndc.x())*.5*width()),qRound((1-ndc.y())*.5*height()));
         auto* b=m_labels[i];
@@ -221,9 +254,17 @@ void GlView::positionGuides(const QMatrix4x4& transform){
 GlView::GlView(QWidget* parent)
     : QOpenGLWidget(parent)
 {
+    for(auto* animation:{&m_orbit,&m_buttonOrbit}){
+        animation->setDuration(260);
+        animation->setEasingCurve(QEasingCurve::InOutCubic);
+        animation->setStartValue(0.f);
+        animation->setEndValue(1.f);
+        connect(animation,&QVariantAnimation::valueChanged,this,[this]{update();});
+    }
+    connect(&m_orbit,&QVariantAnimation::finished,this,&GlView::orbitFinished);
     m_leaders=new GuideLines(this);
     for(int i=0;i<4;++i){
-        auto* b=new QPushButton(this);
+        auto* b=new HoverButton(this);
         b->setObjectName("PartLabel");b->setCheckable(true);b->setCursor(Qt::PointingHandCursor);
         m_labels[i]=b;
         connect(b,&QPushButton::clicked,this,[this,i]{emit partClicked(i);});
@@ -238,10 +279,32 @@ GlView::GlView(QWidget* parent)
     modelLog("GlView ctor: finished");
 }
 
+static void moveCamera(QVariantAnimation& orbit,bool on,bool visible)
+{
+    orbit.setDirection(on?QAbstractAnimation::Forward:QAbstractAnimation::Backward);
+    if(visible){
+        if(orbit.state()!=QAbstractAnimation::Running)orbit.start();
+    } else {
+        orbit.stop();
+        orbit.setCurrentTime(on?orbit.duration():0);
+    }
+}
+void GlView::setTopView(bool on){
+    if(m_topView==on)return;
+    m_topView=on;
+    moveCamera(m_orbit,on,isVisible());
+}
+void GlView::setButtonView(bool on){
+    if(m_buttonView==on)return;
+    m_buttonView=on;
+    moveCamera(m_buttonOrbit,on,isVisible());
+}
+
 GlView::~GlView()
 {
     makeCurrent();
-    if (m_sceneTexture) glDeleteTextures(1,&m_sceneTexture);
+
+    if(m_behindLens)glDeleteTextures(1,&m_behindLens);
     delete m_modelVao;
     delete m_modelVbo;
     delete m_vao;
@@ -360,15 +423,14 @@ void GlView::initializeGL()
 {
     modelLog("initializeGL: entered");
     initializeOpenGLFunctions();
-    glGenTextures(1,&m_sceneTexture);
-    glBindTexture(GL_TEXTURE_2D,m_sceneTexture);
+    modelLog("initializeGL: functions ok");
+
+    glGenTextures(1,&m_behindLens);
+    glBindTexture(GL_TEXTURE_2D,m_behindLens);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-    m_textureSize = QSize();
-    modelLog("initializeGL: functions ok");
-
     glEnable(GL_DEPTH_TEST);
     // 不剔除背面：STL/3MF 的三角形 winding 不一定统一，
     // 靠 depth test 遮挡 + shader 里翻转法线来处理。
@@ -474,24 +536,21 @@ void GlView::paintGL()
     const float imageScale=.84f*std::min(width()/1600.f,height()/1200.f);
     const float pixelsPerUnit=308.f*imageScale*(15.2f/m_dist);
     const float originY=(height()-1200*imageScale)*.38f+622*imageScale;
-    proj.ortho(-width()/(2*pixelsPerUnit),width()/(2*pixelsPerUnit),
-               (originY-height())/pixelsPerUnit,originY/pixelsPerUnit,.1f,m_dist+8.f);
+    const float t=m_orbit.currentValue().toFloat();
+    const float axisScale=173.f*.95f*std::min(width()/960.f,height()/840.f);
+    const float scale=std::lerp(pixelsPerUnit,axisScale,t);
+    const float centerY=std::lerp((originY-height()*.5f)/pixelsPerUnit,-30.f/173.f,t);
+    const float halfW=width()/(2*scale),halfH=height()/(2*scale);
+    proj.ortho(-halfW,halfW,centerY-halfH,centerY+halfH,.1f,m_dist+8.f);
 
     QMatrix4x4 view;
-    const float yawR   = qDegreesToRadians(m_topView ? 45.f : m_yaw);
-    const float pitchR = qDegreesToRadians(m_topView ? 50.f : m_pitch);
+    const float side=m_buttonOrbit.currentValue().toFloat();
+    const float yawR=qDegreesToRadians(std::lerp(m_yaw+t*std::remainder(45.f-m_yaw,360.f),m_yaw+std::remainder(-m_yaw,360.f),side));
+    const float pitchR=qDegreesToRadians(std::lerp(std::lerp(m_pitch,50.f,t),76.f,side));
     const QVector3D eye(m_dist * std::cos(pitchR) * std::sin(yawR),
                         m_dist * std::sin(pitchR),
                         m_dist * std::cos(pitchR) * std::cos(yawR));
-    QVector3D target;
-    if(m_topView){
-        target=QVector3D(0,.68f,0);
-        const float pixelsPerUnit=173.f*.95f*std::min(width()/960.f,height()/840.f);
-        const float halfW=width()/(2*pixelsPerUnit),halfH=height()/(2*pixelsPerUnit);
-        const float offset=30.f/173.f;
-        proj.setToIdentity();
-        proj.ortho(-halfW,halfW,-halfH-offset,halfH-offset,.1f,m_dist+8.f);
-    }
+    const QVector3D target(0,.68f*t,0);
     view.lookAt(eye+target,target,QVector3D(0,1,0));
 
     QMatrix4x4 model;
@@ -535,7 +594,7 @@ void GlView::paintGL()
         };
         constexpr int diffuser = 5;
         int diffuserStart = 0;
-        m_prog->setUniformValue("uAcrylic", false);
+        m_prog->setUniformValue("uDiffuser", false);
         int first=0;
         for(int i=0;i<m_counts.size();++i){
             if (i == diffuser) diffuserStart = first;
@@ -548,35 +607,34 @@ void GlView::paintGL()
             const bool emitter = i>=7 && m_internalColors[i-7]==QVector3D(.08f,1,1);
             m_prog->setUniformValue("uEmitter",emitter);
             m_prog->setUniformValue("uMetal", i < 5);
+            m_prog->setUniformValue("uShellPart",i);
             m_prog->setUniformValue("uBase",i < 7 ? colors[i] : m_internalColors[i-7]);
             if (i == 0) m_prog->setUniformValue("uPart", m_joystickPose);
             glDrawArrays(GL_TRIANGLES,first,m_counts[i]);
             if (i == 0) m_prog->setUniformValue("uPart", neutral);
             first+=m_counts[i];
         }
+        // Seat the visible face just above the LED packages in the upper opening.
+        QMatrix4x4 lensPose;
+        lensPose.translate(0,.080f,0);
+        m_prog->setUniformValue("uPart",lensPose);
         if(m_picking){
             m_prog->setUniformValue("uPick",6);
-            glDrawArrays(GL_TRIANGLES,diffuserStart,m_counts[diffuser]);
         } else {
-            glEnable(GL_BLEND);
-            glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
-            glDepthMask(GL_FALSE);
-            const QSize pixels(int(width()*dpr),int(height()*dpr));
             glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D,m_sceneTexture);
-            if (m_textureSize != pixels) {
+            glBindTexture(GL_TEXTURE_2D,m_behindLens);
+            const QSize pixels(int(width()*dpr),int(height()*dpr));
+            if(m_lensBufferSize!=pixels){
                 glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,pixels.width(),pixels.height(),0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
-                m_textureSize = pixels;
+                m_lensBufferSize=pixels;
             }
             glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,pixels.width(),pixels.height());
-            m_prog->setUniformValue("uScene",0);
-            glDepthMask(GL_TRUE);
-            m_prog->setUniformValue("uAcrylic", true);
-            glDrawArrays(GL_TRIANGLES,diffuserStart,m_counts[diffuser]);
-            glDepthMask(GL_TRUE);
-            glDisable(GL_BLEND);
-            m_prog->setUniformValue("uAcrylic", false);
+            m_prog->setUniformValue("uBehindLens",0);
+            m_prog->setUniformValue("uDiffuser",true);
         }
+        glDrawArrays(GL_TRIANGLES,diffuserStart,m_counts[diffuser]);
+        m_prog->setUniformValue("uDiffuser",false);
+        m_prog->setUniformValue("uPart",neutral);
         m_modelVao->release();
     } else {
         m_vao->bind();

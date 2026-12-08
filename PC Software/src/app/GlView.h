@@ -6,6 +6,7 @@
 #include <QVector3D>
 #include <QPoint>
 #include <QPushButton>
+#include <QVariantAnimation>
 #include <array>
 
 #include "StlModel.h"
@@ -29,7 +30,9 @@ public:
     // 设备姿态驱动：弧度或任意单位，内部只取方向
     void setJoystickPose(const orbi::core::OrbiFrame& frame);
     void setLedColors(const orbi::core::OrbiFrame::LedColors& colors);
-    void setTopView(bool on) { m_topView=on; update(); }
+    void setTopView(bool on);
+    void setButtonView(bool on);
+    bool axisViewReady() const { return m_topView && m_orbit.currentTime()==m_orbit.duration(); }
     void setDark(bool dark) { m_dark = dark; update(); }
     void setInteriorVisible(bool visible) { m_interiorVisible = visible; update(); }
     void setGuides(bool visible);
@@ -37,6 +40,7 @@ public:
     void setAutoSpin(bool on);
 
 signals:
+    void orbitFinished();
     void backgroundClicked();
     void partClicked(int part);
 protected:
@@ -66,9 +70,12 @@ private:
     QVector<int> m_counts;
     QVector<QVector3D> m_internalColors;
     orbi::core::OrbiFrame::LedColors m_ledColors = orbi::core::OrbiFrame{}.ledColors;
-    GLuint m_sceneTexture = 0;
-    QSize m_textureSize;
+    GLuint m_behindLens=0;
+    QSize m_lensBufferSize;
     bool m_topView = false;
+    QVariantAnimation m_orbit;
+    QVariantAnimation m_buttonOrbit;
+    bool m_buttonView=false;
     bool m_dark = false;
     bool m_interiorVisible = false;
     QPoint m_press;
