@@ -22,6 +22,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 
 uniform bool uFloor;
+uniform bool uOfflineOverlay;
 uniform mat4 uModel;
 uniform mat4 uPart;
 uniform mat4 uView;
@@ -34,6 +35,11 @@ out vec3 vLocal;
 
 void main()
 {
+    if(uOfflineOverlay){
+        const vec2 triangle[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));
+        gl_Position=vec4(triangle[gl_VertexID],0,1);
+        return;
+    }
     vLocal = (uPart * vec4(aPos,1)).xyz;
     if (uFloor) {
         const vec2 corners[4] = vec2[4](vec2(-4,-4),vec2(4,-4),vec2(-4,4),vec2(4,4));
@@ -69,14 +75,19 @@ uniform mat4 uModel;
 uniform bool uDiffuser;
 uniform sampler2D uBehindLens;
 uniform bool uDark;
-uniform bool uOffline;
 uniform bool uMetal;
 uniform bool uFloor;
+uniform bool uOfflineOverlay;
 uniform vec3  uLightDir;
 uniform vec3  uEye;
 
 void main()
 {
+    if(uOfflineOverlay){
+        vec3 background=uDark?vec3(38,40,45)/255.0:vec3(.98);
+        fragColor=vec4(background,.68);
+        return;
+    }
     if (uFloor) {
         float distanceToBase = length(vWorld.xz);
         float contact = 1.0-smoothstep(1.40,1.68,distanceToBase);
@@ -182,10 +193,6 @@ void main()
         }
         vec3 lit=col+reflected;
         fragColor=vec4(lit/max(1.0,max(lit.r,max(lit.g,lit.b))),1);
-    }
-    if(uOffline){
-        float gray=dot(fragColor.rgb,vec3(.2126,.7152,.0722));
-        fragColor.rgb=vec3(mix(gray,uDark?.32:.68,.35));
     }
 }
 )";
@@ -524,6 +531,7 @@ void GlView::resizeGL(int w, int h)
 
 void GlView::paintGL()
 {
+    glEnable(GL_DEPTH_TEST);
     const float dpr = devicePixelRatioF();
     glViewport(0, 0, int(width() * dpr), int(height() * dpr));
 
@@ -571,7 +579,7 @@ void GlView::paintGL()
     }
     m_prog->setUniformValueArray("uLed",colors,10);
     m_prog->setUniformValue("uDark", m_dark);
-    m_prog->setUniformValue("uOffline", !isEnabled());
+
     m_prog->setUniformValue("uProj",  proj);
     m_prog->setUniformValue("uView",  view);
     const QMatrix4x4 neutral;
@@ -648,6 +656,19 @@ void GlView::paintGL()
         m_vao->release();
     }
 
+    if(!isEnabled() && !m_picking){
+        // Include the offline tint in the framebuffer captured by page transitions.
+        m_vao->bind();
+        m_prog->setUniformValue("uOfflineOverlay",true);
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES,0,3);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        m_prog->setUniformValue("uOfflineOverlay",false);
+        m_vao->release();
+    }
     m_prog->release();
 }
 

@@ -401,7 +401,7 @@ public:
     auto* column=new QVBoxLayout(sections);
     column->setSpacing(lighting?18:40);
     column->setContentsMargins(0,20,12,22);
-    column->addWidget(message);
+    if(lighting)column->addWidget(message);
     tabs->setWidget(sections);
     layout->addWidget(tabs,1);
     QList<QWidget*> deviceSections;
@@ -541,7 +541,7 @@ public:
     form=page("状态");
     auto* statusSection=form->parentWidget();
     column->removeWidget(statusSection);
-    column->insertWidget(2,statusSection);
+    column->insertWidget(column->indexOf(about->parentWidget())+1,statusSection);
     auto* badges=new QGridLayout;
     badges->setHorizontalSpacing(18);badges->setVerticalSpacing(14);
     QList<QLabel*> icons;
@@ -619,7 +619,7 @@ public:
     form->addRow(offsets);
     auto* pairingNotice=new QLabel;
     pairingNotice->setWordWrap(true);
-    column->insertWidget(2,pairingNotice);
+    column->insertWidget(column->indexOf(statusSection),pairingNotice);
     pairingNotice->hide();
     auto* pairingClock=new QTimer(this);
     auto pairingElapsed=std::make_shared<QElapsedTimer>();
@@ -656,7 +656,15 @@ public:
     auto* refresh=new HoverButton("读取设备配置");
     auto* save=new HoverButton("应用到设备");
     bottom->setContentsMargins(0,6,12,lighting?8:22);
-    bottom->addStretch();bottom->addWidget(refresh);bottom->addWidget(save);layout->addLayout(bottom);
+    if(lighting){
+        bottom->addStretch();
+    } else {
+        message->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+        bottom->addWidget(message,1);
+    }
+    bottom->addWidget(refresh);
+    bottom->addWidget(save);
+    layout->addLayout(bottom);
 
     auto run=[=,this](Edits edits,QByteArray cmd){
         if(watcher.isRunning())return;

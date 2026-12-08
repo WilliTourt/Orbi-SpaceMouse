@@ -84,6 +84,7 @@ public:
         fade.stop();
         setPixmap(frame);
         setGeometry(surface->rect());
+        static_cast<QGraphicsOpacityEffect*>(graphicsEffect())->setOpacity(1.0);
         raise();show();fade.start();
     }
 protected:
