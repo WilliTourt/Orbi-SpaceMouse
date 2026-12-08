@@ -26,6 +26,7 @@
 // [x] UserConfig _blob.cfg has many things to be writable by PC, and to be attached to who need it
 // [ ] Multi host
 // [ ] HID over USB
+// [ ] OTA
 // [ ] LP
 // [ ] TMAG and AXP INT
 // [ ] ...
