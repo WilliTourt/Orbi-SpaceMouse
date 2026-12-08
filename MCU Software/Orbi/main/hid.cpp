@@ -4,6 +4,7 @@
 #include "esp_hid_gap.h"
 #include "services/gap/ble_svc_gap.h"
 #include "host/ble_hs.h"
+#include "services/dis/ble_svc_dis.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "nvs_flash.h"
@@ -133,6 +134,8 @@ bool HID::_beginBle() {
     
     err = esp_hidd_dev_init(&cfg, ESP_HID_TRANSPORT_BLE, _eventCallback, &_dev); // write GATT database, register all services
     if (err != ESP_OK) return false;
+
+    ble_svc_dis_hardware_revision_set(HW_REVISION);
     err = esp_hidd_dev_battery_set(_dev, _battery);
     if (err != ESP_OK) return false;
 

@@ -9,6 +9,9 @@
 #define FW_MINOR 0u
 #define FW_PATCH 0u
 
+// board rev
+#define HW_REVISION  "v1.1"
+
 #define ORBI_DEBUGGING 1   // 0 = normal firmware, 1 = test (see ORBI_TEST in main.cpp)
 
 

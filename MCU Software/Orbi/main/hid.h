@@ -173,8 +173,8 @@ class HID {
         static constexpr const char* ADVERTISING_NAME  = "Orbi SpaceMouse";
         static constexpr const char* DEVICE_NAME       = "Orbi SpaceMouse";
         static constexpr const char* MANUFACTURER_NAME = "WilliTourt";
-        static constexpr uint16_t    VENDOR_ID         = 0x0D00;
-        static constexpr uint16_t    PRODUCT_ID        = 0x0721;
+        static constexpr uint16_t    VENDOR_ID         = 0x1209;
+        static constexpr uint16_t    PRODUCT_ID        = 0x3D01;
         static constexpr uint16_t    VERSION           = 0x0100;     // 1.0.0
 
         // built from the bluetooth mac at runtime, unique per chip
