@@ -211,7 +211,7 @@ class Led {
         static constexpr uint8_t  STATUS_EFFECT_BOOT_BASE_COLOR[3]   = {  26, 185, 171 };
         static constexpr uint8_t  STATUS_EFFECT_BOOT_ACCENT_COLOR[3] = { 195, 181, 255 };
 
-        static constexpr BreathEffectSpec STATUS_EFFECT_IDLE_BREATH = { 0.05f, 0.17f, 3200 };
+        static constexpr BreathEffectSpec STATUS_EFFECT_IDLE_BREATH = { 0.05f, 0.8f, 3200 };
         static constexpr BlinkEffectSpec  STATUS_EFFECT_CALIBRATING_BLINK = { 300, 600 };
         static constexpr BreathEffectSpec STATUS_EFFECT_LOWBATTERY_BREATH = { 0.15f, 1.00f, 1200 };
         static constexpr BreathEffectSpec STATUS_EFFECT_CHARGING_BREATH = { 0.10f, 0.70f, 2500 };

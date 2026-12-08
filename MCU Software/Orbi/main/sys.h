@@ -192,7 +192,7 @@ class Sys {
         constexpr static float JOYSTICK_IDLE_THRESHOLD_RAD   = 0.004f; // rest noise ~0.001
 
         static constexpr uint8_t  LED_LOW_BATTERY_PERCENT = 20;
-        static constexpr uint32_t LED_CHARGING_IDLE_MS    = 3000;
+        static constexpr uint32_t LED_CHARGING_IDLE_MS    = 10000;
         static constexpr uint32_t KEY_BOTH_HOLD_MS        = 4000;
 
 

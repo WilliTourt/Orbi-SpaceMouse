@@ -908,7 +908,11 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
             HID_onConnectionEncrypted();
             
         } else {
-            ESP_LOGW(TAG, "encryption failed; waiting for disconnect/retry");
+            // the host still has an old key we no longer know, for example after
+            // ClearBonds. so drop it with a failure, which tells the host to forget the pairing
+            ESP_LOGW(TAG, "encryption failed (status %d), dropping the link",
+                     event->enc_change.status);
+            ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
         }
         return 0;
 

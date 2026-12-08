@@ -211,6 +211,9 @@ class HID {
         bool     _pairing_window = false;  // set by beginPairing()
         bool     _refused_peer   = false;  // the last connection was kicked out
         esp_timer_handle_t _adv_timer = nullptr; // quiet gap before advertising again
+        // set by clearAllBonds: the host still has stale keys and would retry
+        // forever, so disable adv until the user opens a pairing window
+        bool _adv_suppressed = false;
         uint16_t _conn_handle    = 0xFFFF; // BLE_HS_CONN_HANDLE_NONE
 
         uint8_t _battery = 100;

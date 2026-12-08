@@ -169,6 +169,10 @@ void HID::clearAllBonds() {
     _refused_peer = false;
     ESP_LOGI(TAG, "cleared %d bond(s)", count);
 
+    _adv_suppressed = true;
+    if (_adv_timer != nullptr) esp_timer_stop(_adv_timer);
+    ble_gap_adv_stop();
+
     disconnect();
 }
 
@@ -323,6 +327,7 @@ void HID::disconnect() {
 void HID::beginPairing() {
     ESP_LOGI(TAG, "pairing window open");
     _pairing_window = true;
+    _adv_suppressed = false;
 
     // the old bond is kept, if nobody pairs during this window, the
     // previous host should still works. A host that lost its keys is handled in the
@@ -333,7 +338,11 @@ void HID::beginPairing() {
     _battery_subscribed = false;
 
     if (_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        // the disconnect handler puts us back on the air
         ble_gap_terminate(_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    } else {
+        // nothing was advertising after clearAllBonds, so start it here
+        esp_hid_ble_gap_adv_start();
     }
 }
 
@@ -443,6 +452,9 @@ void HID::_eventCallback(void*, esp_event_base_t, int32_t id, void*) {
 
             // a host that keeps retrying would make windows flicker between
             // connected and not connected, so stay silent for a moment
+            if (_inst->_adv_suppressed) {
+                break; // stays quiet until beginPairing
+            }
             if (_inst->_refused_peer && _inst->_adv_timer != nullptr) {
                 _inst->_refused_peer = false;
                 esp_timer_stop(_inst->_adv_timer);
