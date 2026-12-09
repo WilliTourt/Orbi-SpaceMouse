@@ -1,3 +1,4 @@
+#include <QApplication>
 #include "HoverButton.h"
 #include <QPainter>
 #include "GlView.h"
@@ -223,7 +224,7 @@ protected:
         for(const QLine& line:lines){
             if(line.isNull())continue;
             p.setPen(QPen(QColor("#859994"),1));p.drawLine(line);
-            p.setPen(QPen(Qt::white,1.5));p.setBrush(QColor("#126c69"));p.drawEllipse(line.p1(),4,4);
+            p.setPen(QPen(Qt::white,1.5));p.setBrush(QApplication::palette().color(QPalette::Highlight));p.drawEllipse(line.p1(),4,4);
         }
     }
 };

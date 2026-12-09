@@ -18,7 +18,7 @@ int main(int argc, char** argv)
 
     QApplication::setApplicationName(QStringLiteral("Orbi Studio"));
     QApplication::setOrganizationName(QStringLiteral("Orbi"));
-    QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QApplication::setApplicationVersion(QStringLiteral(ORBI_VERSION));
 
     orbi::theme::apply(app);
 

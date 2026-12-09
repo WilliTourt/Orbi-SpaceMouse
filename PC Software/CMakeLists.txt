@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 0.1.0 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,8 +69,9 @@ set_property(SOURCE src/app/MainWindow.cpp src/app/GlView.cpp src/app/DeviceConf
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/HoverButton.h")
 set_property(SOURCE src/app/DeviceConfig.cpp APPEND PROPERTY
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/ColorEditor.h")
-target_link_libraries(OrbiStudio PRIVATE windowsapp Qt6::Concurrent Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets OrbiCore)
+target_link_libraries(OrbiStudio PRIVATE dwmapi windowsapp Qt6::Concurrent Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets OrbiCore)
 target_compile_options(OrbiStudio PRIVATE /utf-8)
+target_compile_definitions(OrbiStudio PRIVATE ORBI_VERSION="${PROJECT_VERSION}")
 
 # ---- 部署 Qt 运行时 ----
 if(WIN32)

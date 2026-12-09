@@ -1,3 +1,4 @@
+#include <QApplication>
 #include "CurveView.h"
 
 #include "Theme.h"
@@ -128,7 +129,7 @@ void CurveView::paintEvent(QPaintEvent*)
         else
             path.lineTo(pt);
     }
-    p.setPen(QPen(col(theme::kAccent), 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setPen(QPen(QApplication::palette().color(QPalette::Highlight), 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawPath(path);
 
     // 死区标记（底部的两小段）

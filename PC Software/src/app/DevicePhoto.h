@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <QApplication>
 #include "HoverButton.h"
 #include <QWidget>
 #include <QPainter>
@@ -63,7 +64,7 @@ protected:
             p.setPen(QPen(QColor("#a09baa"),1.5));
             p.drawLine(dot,buttons[i]->geometry().center());
             p.setPen(QPen(Qt::white,2));
-            p.setBrush(QColor("#126c69"));
+            p.setBrush(QApplication::palette().color(QPalette::Highlight));
             p.drawEllipse(dot,5,5);
         }
     }

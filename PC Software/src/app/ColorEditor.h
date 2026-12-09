@@ -152,7 +152,7 @@ private:
         const auto hex=rgb.name().toUpper();
         preview->setText(hex);
         const bool light=rgb.redF()*.299+rgb.greenF()*.587+rgb.blueF()*.114>.55;
-        preview->setStyleSheet(QString("background:%1;color:%2;font-weight:600").arg(hex,light?"#16201c":"white"));
+        preview->setStyleSheet(QString("background:%1;color:%2;font-weight:500").arg(hex,light?"#16201c":"white"));
     }
     bool degrees=false;
     bool hsv=false;

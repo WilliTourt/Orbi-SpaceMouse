@@ -22,7 +22,7 @@ public:
             b->setAutoExclusive(true);
             b->setCursor(Qt::PointingHandCursor);
             const QString color=colors[i%3];
-            b->setStyleSheet(QString("QPushButton{border:2px solid %1;border-radius:20px;padding:0;background:%2;color:%3;font-weight:bold;} QPushButton:checked,QPushButton:hover{border:3px solid white;}").arg(color,i<3?color:"#252a30",i<3?"#151a21":color));
+            b->setStyleSheet(QString("QPushButton{border:2px solid %1;border-radius:20px;padding:0;background:%2;color:%3;font-weight:500;} QPushButton:checked,QPushButton:hover{border:3px solid white;}").arg(color,i<3?color:"#252a30",i<3?"#151a21":color));
             connect(b,&QPushButton::clicked,this,[this,i]{ if(selected) selected(i); });
         }
     }

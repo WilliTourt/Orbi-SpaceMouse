@@ -31,6 +31,7 @@ QWidget {
     background: transparent;
     color: #1c1c1e;
     font-family: "Ubuntu Mono", "Microsoft YaHei";
+    font-weight: 500;
     font-size: 14px;
 }
 
@@ -49,7 +50,7 @@ QMainWindow, #Root {
     font-size: 36pt;
     font-weight: 400;
 }
-#InspectorTitle { font-size:22px;font-weight:600; }
+#InspectorTitle { font-size:22px;font-weight:500; }
 #DeviceSub {
     color: #8a8a92;
     font-size: 12px;
@@ -63,7 +64,7 @@ QMainWindow, #Root {
 #Brand {
     color: #1c1c1e;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
 }
 #BrandSub {
     color: #b4b4bd;
@@ -78,7 +79,7 @@ QPushButton#NavBtn {
     background: transparent;
     color: #8a8a92;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
 }
 QPushButton#NavBtn:hover {
     background: #f0f0f4;
@@ -87,7 +88,7 @@ QPushButton#NavBtn:hover {
 QPushButton#NavBtn:checked {
     background: #dcefe9;
     color: #126c69;
-    font-weight: 600;
+    font-weight: 500;
 }
 
 /* ---------- 内容 ---------- */
@@ -96,7 +97,7 @@ QPushButton#NavBtn:checked {
 #PageTitle {
     color: #1c1c1e;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
 }
 #PageSub {
     color: #8a8a92;
@@ -112,12 +113,12 @@ QPushButton#NavBtn:checked {
 #CardTitle {
     color: #8a8a92;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
 }
 #MetricValue {
     color: #1c1c1e;
     font-size: 22px;
-    font-weight: 600;
+    font-weight: 500;
 }
 #MetricUnit {
     color: #8a8a92;
@@ -155,7 +156,7 @@ QPushButton#ToggleBtn {
     background: #ffffff;
     color: #8a8a92;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
 }
 QPushButton#ToggleBtn:hover {
     border-color: #d0d0da;
@@ -227,8 +228,8 @@ inline QString colors(bool dark,int corners=2)
         QPushButton#Command {text-align:left;color:%1;padding:10px 14px;}
         QPushButton#Command:hover,QPushButton#Action:hover,#ViewToggle:hover,QPushButton#ProfileTab:hover {background:%4;}
         #Apply,#StatusBadge {border-radius:2px;}
-        #StatusCaption {font-weight:600;color:%5;padding:0;}
-        #SectionHeading {font-size:14px;font-weight:600;color:%5;padding-bottom:8px;}
+        #StatusCaption {font-weight:500;color:%5;padding:0;}
+        #SectionHeading {font-size:14px;font-weight:500;color:%5;padding-bottom:8px;}
         QCheckBox {spacing:10px;padding:7px 5px;}
         QComboBox,QSpinBox,QDoubleSpinBox {padding:7px 26px 7px 12px;min-height:24px;max-height:24px;}
         
@@ -277,13 +278,14 @@ inline QString colors(bool dark,int corners=2)
     )QSS").arg(dark?"#303536":"#fafbfa",dark?"#f1f5f3":"#23312d",
                dark?"#53605b":"#d5ded9",dark?"#39534e":"#d5e9e2",dark?"#9ba69f":"#75827a");
     css+=QStringLiteral(R"QSS(
-        QSlider::groove:horizontal {height:5px;background:%1;border-radius:2px;}
+        QSlider:horizontal {min-height:24px;}
+        QSlider::groove:horizontal {height:4px;background:%1;border-radius:2px;}
         QSlider::sub-page:horizontal {background:%2;border-radius:2px;}
         QSlider::handle:horizontal {width:16px;margin:-6px 0;background:%2;border-radius:8px;}
         QSlider::handle:horizontal:pressed {background:%3;border:2px solid %2;}
     )QSS").arg(dark?"#535c59":"#d5ded9",dark?"#76cdbc":"#16756c",dark?"#daf9ef":"#f4fffc");
     css+=QStringLiteral(R"QSS(
-        #BackButton {font-size:22px;font-weight:600;background:transparent;padding:6px 10px;border:none;border-radius:%1px;}
+        #BackButton {font-size:22px;font-weight:500;background:transparent;padding:6px 10px;border:none;border-radius:%1px;}
         QPushButton#Gear:hover,QPushButton#BackButton:hover {background:%4;}
         QPushButton#ProfileTab,QPushButton#Command {border:none;border-radius:%1px;}
         QPushButton#ProfileTab:checked {background:%4;color:%3;}
@@ -297,7 +299,7 @@ inline QString colors(bool dark,int corners=2)
     for(int r=0;r<=64;++r){
         const QString property=QStringLiteral("[orbiRadius=\"%1\"]").arg(r);
         QStringList selectors={"QWidget"+property};
-        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ViewToggle","Gear","BackButton","Command","ShapeChoice","NameField","ColorPreview"})
+        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ViewToggle","Gear","BackButton","Command","ShapeChoice","NameField","ColorPreview","ShortcutField"})
             selectors.append("#"+QString::fromLatin1(name)+property);
         css+=selectors.join(",")+QStringLiteral(" {border-radius:%1px;}").arg(r);
     }
@@ -310,6 +312,7 @@ inline void apply(QApplication& app)
     QFont f(QStringList{QStringLiteral("Ubuntu Mono"), QStringLiteral("Microsoft YaHei")}, 9);
     f.setStyleStrategy(QFont::StyleStrategy(QFont::PreferAntialias | QFont::NoSubpixelAntialias));
     f.setHintingPreference(QFont::PreferNoHinting);
+    f.setWeight(QFont::Medium);
     app.setFont(f);
 }
 

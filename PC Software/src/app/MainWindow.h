@@ -28,9 +28,10 @@ class DevicePhoto;
 class AxisSelector;
 class QProgressBar;
 class QLineEdit;
-class QKeySequenceEdit;
+class ShortcutRecorder;
 class QButtonGroup;
 class QVariantAnimation;
+class QPropertyAnimation;
 
 class MainWindow : public QMainWindow
 {
@@ -51,7 +52,7 @@ private:
     bool eventFilter(QObject* watched,QEvent* event) override;
     QWidget* m_blankTarget=nullptr;
     QPoint m_blankPress;
-    QPushButton* m_viewToggle=nullptr;
+    bool m_use3D=true;
     QWidget* buildTopBar();
     QWidget* buildSidebar();
     QStackedWidget* m_workspace = nullptr;
@@ -61,11 +62,13 @@ private:
     QWidget* buildFeelPage();
     void goTo(int index);
     void refreshLabels();
+    void updateDeviceTitle();
     void applyTheme(bool dark);
     DevicePhoto* m_photo = nullptr;
     QWidget* m_panel = nullptr;
     QWidget *m_pageFade=nullptr,*m_detailFade=nullptr,*m_viewsFade=nullptr;
     QVariantAnimation* m_inspectorSlide = nullptr;
+    QPropertyAnimation* m_viewControlsFade = nullptr;
     QButtonGroup* m_actions = nullptr;
     int m_assign[3][2] = {};
     int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
@@ -83,7 +86,7 @@ private:
     AxisSelector *m_selector=nullptr,*m_modelAxes=nullptr;
     QLabel* m_batteryIcon=nullptr;
     QLineEdit* m_search=nullptr;
-    QKeySequenceEdit* m_recorder=nullptr;
+    ShortcutRecorder* m_recorder=nullptr;
     QKeySequence m_shortcuts[3][2];
     QProgressBar* m_live=nullptr;
     int m_selected = -1;
@@ -117,6 +120,7 @@ private:
 
     // 从控件读值写进处理链并存盘
     void applyFeel();
+    void saveFeel();
     // 从处理链读值刷新控件
     void refreshFeelControls();
 

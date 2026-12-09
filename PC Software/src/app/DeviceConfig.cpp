@@ -1,3 +1,4 @@
+#include <QApplication>
 #include <QTime>
 #include <QCoreApplication>
 #include <QRegularExpression>
@@ -683,7 +684,9 @@ public:
         const QStringList inactive={"USB 未插入","未充电","链路未加密","尚未标定","当前未收到配对广播","HID 未订阅"};
         auto badge=[&](int i,const QString& text,const char* color){
             icons[i]->setToolTip(text);icons[i]->setAccessibleName(text);
-            icons[i]->setStyleSheet(QString("background:%1;color:white;border-radius:10px;").arg(color));
+            const bool active=qstrcmp(color,"#16736b")==0;
+            icons[i]->setObjectName(active?"ActiveDeviceStatus":QString{});
+            icons[i]->setStyleSheet(active?QString{}:QString("background:%1;color:white;border-radius:10px;").arg(color));
         };
         const int state=quint8(s[3]),light=quint8(s[4]);
         badge(0,"设备 · "+states.value(state,"未知"),state==6?"#a73f47":state==4?"#16736b":"#597289");
