@@ -22,6 +22,18 @@ inline constexpr const char* kOk        = "#2fbf71";
 inline constexpr const char* kWarn      = "#f0a020";
 inline constexpr const char* kErr       = "#e5484d";
 
+inline constexpr int formControlHeight = 38;
+
+inline const char* formControlBorder(bool dark)
+{
+    return dark ? "#56615f" : "#d5ded9";
+}
+
+inline int controlRadius(int corners)
+{
+    return corners == 0 ? 0 : corners == 1 ? 8 : corners == 2 ? 12 : 17;
+}
+
 inline const char* styleSheet()
 {
     return R"QSS(
@@ -229,7 +241,6 @@ inline QString colors(bool dark,int corners=2)
         QPushButton#Command:hover,QPushButton#Action:hover,#ViewToggle:hover,QPushButton#ProfileTab:hover {background:%4;}
         #Apply,#StatusBadge {border-radius:2px;}
         #StatusCaption {font-weight:500;color:%5;padding:0;}
-        #SectionHeading {font-size:14px;font-weight:500;color:%5;padding-bottom:8px;}
         QCheckBox {spacing:10px;padding:7px 5px;}
         QComboBox,QSpinBox,QDoubleSpinBox {padding:7px 26px 7px 12px;min-height:24px;max-height:24px;}
         
@@ -239,7 +250,7 @@ inline QString colors(bool dark,int corners=2)
         QCheckBox::indicator:checked {border:1px solid #126c69;background:#126c69;image:url(:/art/check.svg);}
         QCheckBox::indicator:disabled {border-color:#9ba3a0;}
     )QSS").arg(dark?"#82d3c2":"#126c69",dark?"#373d3d":"#ffffff",dark?"#eeeeef":"#252929",dark?"#344947":"#e7f1ed",dark?"#b3c1bc":"#647470");
-    const int radius=corners==0?0:corners==1?8:corners==2?12:17;
+    const int radius=controlRadius(corners);
     css+=QStringLiteral(R"QSS(
         QPushButton,QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit,#StatusBadge {background:%2;color:%3;border:none;border-radius:%1px;}
         QSpinBox QLineEdit,QDoubleSpinBox QLineEdit,QKeySequenceEdit QLineEdit {background:transparent;}
@@ -261,10 +272,9 @@ inline QString colors(bool dark,int corners=2)
         QComboBox QAbstractItemView::item {padding:7px 12px;background:%4;color:%3;}
         QComboBox QAbstractItemView::item:selected {background:%5;color:%3;}
         QPushButton#NavBtn,QPushButton#PartLabel,QPushButton#Action,#Apply,QPushButton#Mode,#ViewToggle,#Gear {border:none;border-radius:%1px;}
-        QPushButton#PartLabel,QPushButton#ShapeChoice {background:%2;color:%3;}
-        QPushButton#ShapeChoice:checked,QPushButton#PartLabel:checked {background:#126c69;color:white;}
-        QPushButton#ShapeChoice:focus,QPushButton:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus {background-color:%5;}
-        QPushButton#ShapeChoice:checked:focus {background:#126c69;}
+        QPushButton#PartLabel {background:%2;color:%3;}
+        QPushButton#PartLabel:checked {background:#126c69;color:white;}
+        QPushButton:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus {background-color:%5;}
     )QSS").arg(radius).arg(dark?"#394140":"#e9eeeb",dark?"#f1f5f3":"#23312d",dark?"#303836":"#f8faf9",dark?"#436158":"#d5e9df");
     css+=QStringLiteral("QPushButton:hover:!checked {background-color:%1;} QPushButton:checked:hover {background-color:%2;}")
         .arg(dark?"#39534e":"#d5e9e2",dark?"#277e77":"#267f79");
@@ -286,23 +296,29 @@ inline QString colors(bool dark,int corners=2)
     )QSS").arg(dark?"#535c59":"#d5ded9",dark?"#76cdbc":"#16756c",dark?"#daf9ef":"#f4fffc");
     css+=QStringLiteral(R"QSS(
         #BackButton {font-size:22px;font-weight:500;background:transparent;padding:6px 10px;border:none;border-radius:%1px;}
-        QPushButton#Gear:hover,QPushButton#BackButton:hover {background:%4;}
+        QPushButton#BackButton:hover {background:%4;}
         QPushButton#ProfileTab,QPushButton#Command {border:none;border-radius:%1px;}
         QPushButton#ProfileTab:checked {background:%4;color:%3;}
         #ColorPreview {border-radius:%2px;}
         QCheckBox::indicator {border-radius:%5px;}
         QWidget#StatusBadge:hover {background:%4;}
-        QPushButton#ShapeChoice {padding:8px 10px;}
-        QToolTip {background:#252b2a;color:white;padding:6px 8px;border:0;}
     )QSS").arg(radius).arg(qMin(radius,13)).arg(dark?"#a4e3d2":"#126c69",dark?"#36544c":"#cce6db").arg(corners==0?0:corners==1?4:corners==2?6:8);
     // Use the actual control geometry while keeping Qt's antialiased edge coverage.
     for(int r=0;r<=64;++r){
         const QString property=QStringLiteral("[orbiRadius=\"%1\"]").arg(r);
         QStringList selectors={"QWidget"+property};
-        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ViewToggle","Gear","BackButton","Command","ShapeChoice","NameField","ColorPreview","ShortcutField"})
+        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ViewToggle","Gear","BackButton","Command","NameField","ColorPreview","ShortcutField"})
             selectors.append("#"+QString::fromLatin1(name)+property);
         css+=selectors.join(",")+QStringLiteral(" {border-radius:%1px;}").arg(r);
     }
+    css += QString(R"QSS(
+        QLabel#SectionHeading {font-family:"Microsoft YaHei";font-size:16px;font-weight:700;}
+        QLabel#SettingLabel {font-family:"Microsoft YaHei";font-size:14px;font-weight:400;}
+        QRadioButton#SegmentedOption {background:transparent;padding:3px 12px;border:1px solid transparent;border-radius:%1px;}
+        QRadioButton#SegmentedOption::indicator {width:0;height:0;border:none;background:transparent;image:none;}
+        QRadioButton#SegmentedOption {spacing:0;}
+        QRadioButton#SegmentedOption:focus {color:%2;}
+    )QSS").arg(radius).arg("#126c69");
     return css;
 }
 

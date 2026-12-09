@@ -56,15 +56,16 @@ Profile mouseWheel()
     p.smooth        = 0.45f;
 
     // X/Y 平移 → 鼠标移动；Z 推近拉远 → 滚轮
-    p.axisOutput[OrbiFrame::X]  = AxisOutput::MouseX;
-    p.axisOutput[OrbiFrame::Y]  = AxisOutput::MouseY;
+    p.axisOutput[OrbiFrame::X]  = AxisOutput::None;
+    p.axisOutput[OrbiFrame::Y]  = AxisOutput::None;
     p.axisOutput[OrbiFrame::Z]  = AxisOutput::Wheel;
     p.axisOutScale[OrbiFrame::Z] = 1.0f;
 
     // 旋转轴先不做默认映射
-    p.axisOutput[OrbiFrame::Rx] = AxisOutput::None;
-    p.axisOutput[OrbiFrame::Ry] = AxisOutput::None;
-    p.axisOutput[OrbiFrame::Rz] = AxisOutput::HWheel;
+    p.axisOutput[OrbiFrame::Rx] = AxisOutput::MouseY;
+    p.axisOutput[OrbiFrame::Ry] = AxisOutput::MouseX;
+    p.axisOutScale[OrbiFrame::Ry] = -1.0f;
+    p.axisOutput[OrbiFrame::Rz] = AxisOutput::None;
 
     // 按键默认：左键 / 右键 / 中键
     p.buttons[0].type = ActionType::MouseClick;

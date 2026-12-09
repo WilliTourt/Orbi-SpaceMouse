@@ -21,6 +21,7 @@ public:
         fade.setEasingCurve(QEasingCurve::InOutSine);
         connect(&fade,&QVariantAnimation::valueChanged,this,[this]{update();});
     }
+    void setIconCentered(bool centered) { centerIcon = centered; update(); }
 protected:
     void enterEvent(QEnterEvent* e) override { QPushButton::enterEvent(e);animate(true); }
     void leaveEvent(QEvent* e) override { QPushButton::leaveEvent(e);animate(false); }
@@ -28,20 +29,32 @@ protected:
         QStyleOptionButton opt;
         initStyleOption(&opt);
         const double t=isEnabled()?fade.currentValue().toDouble():0.;
-        if(objectName()=="Gear")opt.iconSize+=QSize(qRound(4*t),qRound(4*t));
+        
         QPainter p(this);
         const double inset=press.currentValue().toDouble();
         p.translate(width()*.5,height()*.5);
         p.scale(1.-.025*inset,1.-.045*inset);
         p.translate(-width()*.5,-height()*.5);
+        const QIcon buttonIcon = opt.icon;
+        if (centerIcon)
+            opt.icon = QIcon();
+        auto drawButton = [&] {
+            style()->drawControl(QStyle::CE_PushButton, &opt, &p, this);
+            if (centerIcon && !buttonIcon.isNull()) {
+                QRect iconRect(QPoint(), opt.iconSize);
+                iconRect.moveCenter(rect().center());
+                buttonIcon.paint(&p, iconRect, Qt::AlignCenter,
+                                 isEnabled() ? QIcon::Normal : QIcon::Disabled);
+            }
+        };
         if(t<1.){
             opt.state &= ~QStyle::State_MouseOver;
-            style()->drawControl(QStyle::CE_PushButton,&opt,&p,this);
+            drawButton();
         }
         if(t>0.){
             opt.state |= QStyle::State_MouseOver;
             p.setOpacity(t);
-            style()->drawControl(QStyle::CE_PushButton,&opt,&p,this);
+            drawButton();
         }
     }
 private:
@@ -49,5 +62,6 @@ private:
         fade.setDirection(hover?QAbstractAnimation::Forward:QAbstractAnimation::Backward);
         if(fade.state()!=QAbstractAnimation::Running)fade.start();
     }
+    bool centerIcon = false;
     QVariantAnimation fade,press;
 };

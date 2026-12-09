@@ -16,12 +16,14 @@
 #include <QLineEdit>
 #include <QCheckBox>
 #include "ConfigComboBox.h"
+#include "SegmentedChoice.h"
 #include "ColorEditor.h"
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QTimer>
 #include <bit>
 #include <QFormLayout>
+#include "SectionHeading.h"
 #include <QLabel>
 #include "ConfigSpinBox.h"
 #include <QPushButton>
@@ -408,13 +410,15 @@ public:
     QList<QWidget*> deviceSections;
     auto page=[&](QString title){
         auto* body=new QWidget;
-        auto* form=new QFormLayout(body);
-        form->setContentsMargins(0,0,0,0);
+        auto* sectionLayout = new QVBoxLayout(body);
+        sectionLayout->setContentsMargins(0,0,0,0);
+        sectionLayout->setSpacing(18);
+        if (!lighting) sectionLayout->addWidget(new SectionHeading(title));
+        auto* form=new QFormLayout;
+        form->setContentsMargins(lighting ? 0 : SectionHeading::ruleLeft,0,0,0);
         form->setHorizontalSpacing(lighting?12:30);
         form->setVerticalSpacing(lighting?14:18);
-        auto* heading=new QLabel(title);
-        heading->setObjectName("SectionHeading");
-        if(lighting && title=="灯光")delete heading;else form->insertRow(0,heading);
+        sectionLayout->addLayout(form);
         body->setObjectName("ConfigSection");
         column->addWidget(body);
         deviceSections.append(body);
@@ -435,6 +439,10 @@ public:
         auto* spin=new ConfigSpinBox<QSpinBox>;
         spin->setRange(lo,hi);spin->setSingleStep(step);spin->setSuffix(unit);
         spin->setFixedWidth(146);
+        if (!lighting) {
+            spin->setProperty("outlinedFormControl", true);
+            spin->setFixedHeight(orbi::theme::formControlHeight);
+        }
         form->addRow(label,spin);
         form->setAlignment(spin,Qt::AlignRight);
         fields.append({offset,size,[spin](auto b){spin->setValue(number(b));},
@@ -446,6 +454,10 @@ public:
         spin->setDecimals(digits);spin->setRange(lo,hi);spin->setSuffix(unit);
         spin->setSingleStep(std::pow(10.,1-digits));
         spin->setFixedWidth(146);
+        if (!lighting) {
+            spin->setProperty("outlinedFormControl", true);
+            spin->setFixedHeight(orbi::theme::formControlHeight);
+        }
         form->addRow(label,spin);
         form->setAlignment(spin,Qt::AlignRight);
         if(unit==" rad"){
@@ -486,10 +498,23 @@ public:
             return integerBytes(mask,1);
         }});
     };
-    auto choice=[&](QString label,int offset,QStringList names){
-        auto* combo=new ConfigComboBox;combo->addItems(names);form->addRow(label,combo);
-        fields.append({offset,1,[combo](auto b){combo->setCurrentIndex(number(b));},
-            [combo]{return integerBytes(combo->currentIndex(),1);}});
+    auto choice=[&](QString label,int offset,QStringList names,bool useDropdown){
+        if(useDropdown){
+            auto* combo=new ConfigComboBox;combo->addItems(names);form->addRow(label,combo);
+            fields.append({offset,1,[combo](auto b){combo->setCurrentIndex(number(b));},
+                [combo]{return integerBytes(combo->currentIndex(),1);}});
+            return;
+        }
+        auto* segments=new SegmentedChoice(names);
+        segments->setAccessibleName(label);
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(0,0,SectionHeading::ruleRight,0);
+        row->addWidget(new QLabel(label));
+        row->addStretch();
+        row->addWidget(segments);
+        form->addRow(row);
+        fields.append({offset,1,[segments](auto b){segments->setCurrentIndex(number(b));},
+            [segments]{return integerBytes(segments->currentIndex(),1);}});
     };
     auto color=[&](QString label,int offset){
         auto* editor=new ColorEditor(label);
@@ -505,14 +530,14 @@ public:
     flags("反向轴",16,{"X","Y","Z","Rx","Ry","Rz"});
     if(resetControls){
         auto* local=new QFormLayout;
-        local->setContentsMargins(0,0,0,0);
+        local->setContentsMargins(SectionHeading::ruleLeft,0,0,0);
         local->addRow("应用配置",resetControls);
         column->addLayout(local);
     }
     form=page("灯光");
     flags("灯环",17,{"启用"});
     numeric("亮度",18,1,1,100," %");
-    choice("摇杆灯效",32,{"常亮单色","单色呼吸","单色呼吸波","静态彩虹","旋转彩虹","单色跟随倾斜","彩虹跟随倾斜"});
+    choice("摇杆灯效",32,{"常亮单色","单色呼吸","单色呼吸波","静态彩虹","旋转彩虹","单色跟随倾斜","彩虹跟随倾斜"},true);
     color("单色灯光",28);
     flags("按键闪光",33,{"启用"});flags("触发按键",34,{"左键","右键"});
     numeric("闪光时长",36,2,0,2000," ms");
@@ -521,12 +546,13 @@ public:
     for(int i=0;i<3;++i)numeric(QString("白平衡 · %1").arg(QStringList{"红","绿","蓝"}[i]),24+i,1,0,255,"");
     flags("板载指示灯",44,{"启用"});
     form=page("连接");
-    choice("HID 传输",45,{"自动","仅 BLE","仅 USB（当前固件未实现）"});
+    choice("HID 传输",45,{"自动","仅 BLE","仅 USB（当前固件未实现）"},false);
     auto* name=new QLineEdit;
     name->setObjectName("DeviceNameInput");
     auto* nameField=new QWidget;
     nameField->setObjectName("NameField");
-    nameField->setFixedSize(228,38);
+    nameField->setProperty("outlinedFormControl", true);
+    nameField->setFixedSize(228,orbi::theme::formControlHeight);
     auto* nameLayout=new QHBoxLayout(nameField);
     nameLayout->setContentsMargins(14,0,14,0);
     name->setFrame(false);
@@ -543,24 +569,28 @@ public:
     auto* statusSection=form->parentWidget();
     column->removeWidget(statusSection);
     column->insertWidget(column->indexOf(about->parentWidget())+1,statusSection);
-    auto* badges=new QGridLayout;
-    badges->setHorizontalSpacing(18);badges->setVerticalSpacing(14);
+    auto* badges = new QGridLayout;
+    badges->setContentsMargins(SectionHeading::ruleLeft, 4, SectionHeading::ruleRight, 8);
+    badges->setHorizontalSpacing(0);
+    badges->setVerticalSpacing(12);
+    for (int column = 0; column < 4; ++column)
+        badges->setColumnStretch(column, 1);
     QList<QLabel*> icons;
     const QStringList symbols={"run","usb","charge","lock","calib","pair","hid","lamp"};
     const QStringList captions={"运行","USB","充电","加密","标定","配对","HID","指示灯"};
     for(int i=0;i<symbols.size();++i){
         auto* badge=new QLabel;
+        badge->setObjectName("DeviceStatusIcon");
         badge->setFixedSize(34,34);
         badge->setAlignment(Qt::AlignCenter);
         badge->setPixmap(QIcon(":/art/status-"+symbols[i]+".svg").pixmap(QSize(22,22),devicePixelRatioF()));
-        auto* item=new QHBoxLayout;
-        item->setSpacing(8);
-        item->addWidget(badge,0,Qt::AlignHCenter);
-        auto* label=new QLabel(captions[i]);
-        label->setAlignment(Qt::AlignCenter);
-        item->addWidget(label);
+        auto* item = new QHBoxLayout;
+        item->setContentsMargins(0, 0, 0, 0);
+        item->setSpacing(10);
+        item->addWidget(badge);
+        item->addWidget(new QLabel(captions[i]));
         item->addStretch();
-        badges->addLayout(item,i/4,i%4);
+        badges->addLayout(item, i / 4, i % 4);
         icons.append(badge);
     }
 
@@ -568,12 +598,13 @@ public:
 
     auto* rate=new QLabel("—");rate->setObjectName("HidReportRate");
     auto* signal=new QLabel("—");
-    auto* output=new QCheckBox("启用鼠标与键盘映射");output->setObjectName("HostMapping");
-    output->setToolTip("将 Orbi 的轴与按键映射为系统鼠标和键盘输入");
-    form->addRow("主机输入",output);
     const QStringList metrics={"运行时间","用户灯效","传感器残差","配对窗口","磁铁剩磁"};
-    auto* grid=new QGridLayout;
-    grid->setHorizontalSpacing(20);grid->setVerticalSpacing(12);
+    auto* grid = new QGridLayout;
+    grid->setContentsMargins(SectionHeading::ruleLeft, 8, SectionHeading::ruleRight, 8);
+    grid->setHorizontalSpacing(16);
+    grid->setVerticalSpacing(12);
+    grid->setColumnMinimumWidth(0, 112);
+    grid->setColumnMinimumWidth(2, 124);
     QList<QLabel*> values;
     for(int i=0;i<metrics.size();++i){
         int row=i/2+(i>=2?1:0);
@@ -597,15 +628,18 @@ public:
     auto* zeroTitle=new QLabel("六轴零点");
     zeroTitle->setObjectName("StatusCaption");
     form->addRow(zeroTitle);
-    auto* offsets=new QGridLayout;
+    auto* offsets = new QGridLayout;
+    offsets->setContentsMargins(SectionHeading::ruleLeft, 6, SectionHeading::ruleRight, 0);
     offsets->setHorizontalSpacing(14);
-    offsets->setVerticalSpacing(6);
+    offsets->setVerticalSpacing(8);
+    offsets->setColumnMinimumWidth(0, 112);
     offsets->addWidget(new QLabel("位移 (mm)"),1,0);
     auto* rotationUnit=new QLabel;
     offsets->addWidget(rotationUnit,2,0);
     QList<QLabel*> zeroValues;
     for(int axis=0;axis<3;++axis){
         auto* header=new QLabel(QString(1,QChar('X'+axis)));
+        header->setObjectName("StatusCaption");
         header->setAlignment(Qt::AlignRight);
         offsets->addWidget(header,0,axis+1);
         offsets->setColumnStretch(axis+1,1);

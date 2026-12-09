@@ -5,12 +5,15 @@
 #include <QFile>
 #include <QScreen>
 #include <QWindow>
+#include <QStyleHints>
+#include <chrono>
 
 #include <cstring>
 #include <cstdlib>
 
 #include "MainWindow.h"
 #include "Theme.h"
+#include "ToolTipBubble.h"
 
 int main(int argc, char** argv)
 {
@@ -21,13 +24,16 @@ int main(int argc, char** argv)
     QApplication::setApplicationVersion(QStringLiteral(ORBI_VERSION));
 
     orbi::theme::apply(app);
-
+    QApplication::styleHints()->setToolTipWakeUpDelay(std::chrono::milliseconds(40));
     const bool shotMode = (argc >= 3 && std::strcmp(argv[1], "--screenshot") == 0);
 
     MainWindow w;
     if (shotMode)
         w.setAttribute(Qt::WA_ShowWithoutActivating, true);   // 别抢用户焦点
     w.show();
+    auto* tooltipFilter = new TooltipBubbleFilter(&app);
+    tooltipFilter->installOn(&w);
+    app.installEventFilter(tooltipFilter);
 
     // ---------------- 开发用：自渲染截图 ----------------
     // OrbiStudio.exe --screenshot out.png [page]

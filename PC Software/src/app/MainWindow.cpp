@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QKeyEvent>
 #include "ConfigComboBox.h"
+#include "SegmentedChoice.h"
 #include <QMessageBox>
 #include <QShortcut>
 #include <QtEndian>
@@ -19,6 +20,11 @@
 #include "CurveView.h"
 #include "ProfileStore.h"
 #include "Theme.h"
+#include "SectionHeading.h"
+#include "ColorEditor.h"
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QStyleHints>
 #include "DevicePhoto.h"
 #include <QSettings>
 #include <QScrollArea>
@@ -94,6 +100,86 @@ public:
 namespace {
 constexpr int sidebarWidth = 190;
 constexpr int inspectorWidth = 451;
+
+enum ThemeMode { LightTheme, DarkTheme, SystemTheme };
+
+int savedThemeMode(){
+    QSettings settings;
+    const int legacy = settings.value("view/dark", false).toBool() ? DarkTheme : LightTheme;
+    return qBound(int(LightTheme), settings.value("view/themeMode", legacy).toInt(), int(SystemTheme));
+}
+
+bool usesDarkTheme(int mode){
+    return mode == DarkTheme ||
+           (mode == SystemTheme && qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+}
+
+class AccentSwatch final : public QAbstractButton {
+public:
+    explicit AccentSwatch(QColor color = {}, bool custom = false)
+        : m_color(color), m_custom(custom) {
+        setCheckable(true);
+        setFixedSize(34, 34);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+    }
+
+    void setColor(QColor color) {
+        m_color = color;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRectF bounds = QRectF(rect()).adjusted(1.75, 1.75, -1.75, -1.75);
+        const int corners = qApp->property("controlCorners").toInt();
+        const qreal radius = corners == 3 ? bounds.height() / 2
+                                          : orbi::theme::controlRadius(corners);
+        const QColor ink = m_color.isValid()
+            ? (m_color.lightness() > 145 ? QColor("#18201e") : QColor(Qt::white))
+            : palette().color(QPalette::WindowText);
+        painter.setPen(QPen(QColor("#78827f"), 1));
+        painter.setBrush(m_color.isValid() ? QBrush(m_color) : QBrush(Qt::NoBrush));
+        painter.drawRoundedRect(bounds, radius, radius);
+
+        if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
+            const QRectF focusBounds = QRectF(rect()).adjusted(.5, .5, -.5, -.5);
+            const qreal focusRadius = corners == 3 ? focusBounds.height() / 2 : radius;
+            painter.setPen(QPen(palette().color(QPalette::WindowText), 1, Qt::DotLine));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(focusBounds, focusRadius, focusRadius);
+        }
+
+        const QPointF center = bounds.center();
+        painter.setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (m_custom) {
+            painter.drawLine(center - QPointF(4, 0), center + QPointF(4, 0));
+            painter.drawLine(center - QPointF(0, 4), center + QPointF(0, 4));
+        } else if (isChecked()) {
+            const QPointF check[] = {
+                center + QPointF(-5, 0), center + QPointF(-1.5, 3.5), center + QPointF(5, -3.5)
+            };
+            painter.drawPolyline(check, 3);
+        }
+    }
+
+private:
+    QColor m_color;
+    bool m_custom;
+};
+
+QWidget* makeManagementSheet(QWidget* page){
+    auto* outer=new QHBoxLayout(page);
+    outer->setContentsMargins(54,0,4,0);
+    outer->addStretch(1);
+    auto* sheet=new QWidget;
+    sheet->setMaximumWidth(640);
+    outer->addWidget(sheet,6);
+    outer->addStretch(1);
+    return sheet;
+}
 
 // Fade a single captured frame over the live destination. Input always
 // reaches the new controls, including during an interrupted transition.
@@ -338,7 +424,9 @@ MainWindow::MainWindow(QWidget* parent)
     status->addWidget(m_linkLabel);
     foot->addWidget(badge);
     foot->addStretch();
-    m_gear=new HoverButton;
+    auto* gear = new HoverButton;
+    gear->setIconCentered(true);
+    m_gear = gear;
     m_gear->setIcon(QIcon(":/art/settings.svg"));
     m_gear->setCursor(Qt::PointingHandCursor);
     m_gear->setIconSize(QSize(25,25));
@@ -356,10 +444,15 @@ MainWindow::MainWindow(QWidget* parent)
     grid->addWidget(m_footer,2,0,1,2);
     m_use3D=QSettings().value("view/use3D",true).toBool();
     m_preferences=buildSettings();
-    m_workspace->addWidget(m_preferences);
+    grid->addWidget(m_preferences,0,1,3,1);
+    m_preferences->hide();
     setCentralWidget(root);
     m_pageFade=new FrameFade(root);
-    applyTheme(QSettings().value("view/dark",false).toBool());
+    applyTheme(usesDarkTheme(savedThemeMode()));
+    connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme scheme){
+        if (savedThemeMode() == SystemTheme)
+            applyTheme(scheme == Qt::ColorScheme::Dark);
+    });
     connect(new QShortcut(QKeySequence(Qt::Key_Escape),this),&QShortcut::activated,this,[this]{if(m_back->isVisible())m_back->click();});
 
     m_profile=oc::profiles::mouseWheel();
@@ -743,6 +836,31 @@ QWidget* MainWindow::buildTopBar()
     h->addWidget(headerSpace,1);
     m_profiles=new QWidget;
     auto* apps=new QHBoxLayout(m_profiles);
+    apps->setSpacing(10);
+    m_hostMapping = new QCheckBox("主机输入");
+    m_hostMapping->setObjectName("HostMappingToggle");
+    m_hostMapping->setChecked(m_mapping.enabled());
+    auto* mouseOutput = new QWidget(m_profiles);
+    mouseOutput->setObjectName("MouseOutputControl");
+    auto* mouseOutputLayout = new QHBoxLayout(mouseOutput);
+    mouseOutputLayout->setContentsMargins(0,0,0,0);
+    mouseOutputLayout->setSpacing(8);
+    auto* mouseOutputLabel = new QLabel("鼠标输出");
+    m_hostMapping = new QCheckBox;
+    m_hostMapping->setObjectName("HostMappingToggle");
+    m_hostMapping->setAccessibleName("鼠标输出");
+    m_hostMapping->setChecked(m_mapping.enabled());
+    const QString outputHint = QStringLiteral("Rx 控制上下移动，Ry 控制左右移动，Z 控制滚轮。");
+    mouseOutput->setToolTip(outputHint);
+    mouseOutputLabel->setToolTip(outputHint);
+    m_hostMapping->setToolTip(outputHint);
+    mouseOutputLayout->addWidget(mouseOutputLabel, 0, Qt::AlignVCenter);
+    mouseOutputLayout->addWidget(m_hostMapping, 0, Qt::AlignVCenter);
+    apps->addWidget(mouseOutput, 0, Qt::AlignVCenter);
+    apps->addSpacing(8);
+    connect(m_hostMapping, &QCheckBox::toggled, this, [this](bool enabled){
+        m_mapping.setEnabled(enabled);
+    });
     auto* group=new QButtonGroup(this);
     const QStringList names={"通用","SolidWorks","Blender"};
     for(int i=0;i<names.size();++i){
@@ -790,103 +908,149 @@ QWidget* MainWindow::buildTopBar()
 
 QWidget* MainWindow::buildSettings(){
     auto* page=new QWidget;
-    auto* row=new QHBoxLayout(page);
-    row->setContentsMargins(48,30,48,40);
-    row->addStretch(2);
-    auto* content=new QWidget;
-    content->setMaximumWidth(520);
+    auto* content=makeManagementSheet(page);
     auto* box=new QVBoxLayout(content);
-    box->setContentsMargins(0,0,0,0);
+    box->setContentsMargins(0,20,22,22);
     box->setSpacing(16);
     auto heading=[&](const QString& text){
-        auto* label=new QLabel(text);
-        label->setObjectName("SectionHeading");
-        box->addWidget(label);
+        box->addWidget(new SectionHeading(text));
     };
     heading("外观");
-    auto* dark=new QCheckBox("深色模式");
-    dark->setChecked(QSettings().value("view/dark",false).toBool());
-    box->addWidget(dark);
-    auto* accentRow=new QHBoxLayout;
-    accentRow->addWidget(new QLabel("主题色"));
-    auto* accentChoice=new QButtonGroup(page);
-    const QStringList names={"青绿","靛蓝","莓红","琥珀","松绿"};
-    const QStringList colors={"#126c69","#465ba0","#964466","#925918","#387343"};
-    for(int i=0;i<colors.size();++i){
-        QPixmap chip(16,16);chip.fill(QColor(colors[i]));
-        auto* choice=new QCheckBox(names[i]);
-        choice->setIcon(QIcon(chip));
-        accentChoice->addButton(choice,i);
-        choice->setChecked(colors[i]==QSettings().value("view/accent",colors.first()).toString());
-        accentRow->addWidget(choice);
+    const auto settingLabel = [](const QString& text){
+        auto* label = new QLabel(text);
+        label->setObjectName("SettingLabel");
+        return label;
+    };
+    const auto addSettingRow = [box, settingLabel](const QString& text, QWidget* control){
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(SectionHeading::ruleLeft,0,SectionHeading::ruleRight,0);
+        row->addWidget(settingLabel(text));
+        row->addStretch();
+        row->addWidget(control);
+        box->addLayout(row);
+    };
+
+    auto* modes = new SegmentedChoice({"浅色模式", "深色模式", "跟随操作系统"});
+    modes->setCurrentIndex(savedThemeMode());
+    addSettingRow("主题模式", modes);
+    modes->onSelection(this, [this](int mode){
+        QSettings().setValue("view/themeMode", mode);
+        applyTheme(usesDarkTheme(mode));
+    });
+
+    auto* accentLabel = settingLabel("主题色");
+    accentLabel->setIndent(SectionHeading::ruleLeft);
+    box->addWidget(accentLabel);
+    auto* accentRow = new QHBoxLayout;
+    accentRow->setContentsMargins(SectionHeading::ruleLeft,0,SectionHeading::ruleRight,0);
+    accentRow->setSpacing(8);
+    auto* accentChoice = new QButtonGroup(page);
+    const QStringList colors{
+        "#126c69", "#387343", "#647025", "#925918", "#a63e46",
+        "#964466", "#7554a3", "#465ba0", "#246a9a", "#596575"
+    };
+    for (int id = 0; id < colors.size(); ++id) {
+        auto* button = new AccentSwatch(QColor(colors[id]));
+        button->setAccessibleName(tr("主题色 %1").arg(colors[id]));
+        button->setToolTip(colors[id].toUpper());
+        accentChoice->addButton(button, id);
+        accentRow->addWidget(button);
     }
+    const int customId = colors.size();
+    auto* custom = new AccentSwatch({}, true);
+    custom->setAccessibleName("自定义主题色");
+    custom->setToolTip("自定义主题色");
+    accentChoice->addButton(custom, customId);
+    accentRow->addWidget(custom);
     accentRow->addStretch();
     box->addLayout(accentRow);
-    connect(accentChoice,&QButtonGroup::idClicked,this,[this,colors,dark](int id){
-        QSettings().setValue("view/accent",colors[id]);
-        applyTheme(dark->isChecked());
+
+    const auto updateSwatches = [accentChoice, colors, customId, custom]{
+        QSettings settings;
+        const int preset = colors.indexOf(settings.value("view/accent", colors.first()).toString());
+        accentChoice->button(preset < 0 ? customId : preset)->setChecked(true);
+        custom->setColor(QColor(settings.value("view/customAccent").toString()));
+        for (auto* button : accentChoice->buttons())
+            button->update();
+    };
+    updateSwatches();
+    connect(accentChoice, &QButtonGroup::idClicked, this,
+            [this, colors, customId, updateSwatches](int id){
+        QSettings settings;
+        if (id == customId) {
+            const QColor initial(settings.value("view/customAccent",
+                                 settings.value("view/accent", colors.first())).toString());
+            QDialog dialog(this);
+            dialog.setWindowTitle("自定义主题色");
+            auto* layout = new QVBoxLayout(&dialog);
+            auto* editor = new ColorEditor("颜色");
+            editor->setDegrees(true);
+            editor->setColor(initial);
+            layout->addWidget(editor);
+            auto* actions = new QDialogButtonBox;
+            actions->addButton("取消", QDialogButtonBox::RejectRole);
+            actions->addButton("应用", QDialogButtonBox::AcceptRole);
+            layout->addWidget(actions);
+            connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            dialog.setMinimumWidth(320);
+            if (dialog.exec() != QDialog::Accepted) {
+                updateSwatches();
+                return;
+            }
+            const QColor selected = editor->color();
+            settings.setValue("view/customAccent", selected.name());
+            settings.setValue("view/accent", selected.name());
+        } else {
+            settings.setValue("view/accent", colors[id]);
+        }
+        updateSwatches();
+        applyTheme(usesDarkTheme(savedThemeMode()));
     });
-    auto* corners=new QHBoxLayout;
-    box->addWidget(new QLabel("控件边框"));
-    auto* shapes=new QButtonGroup(this);
-    const int current=qBound(0,QSettings().value("view/corners",2).toInt(),3);
-    for(const auto& label:QStringList{"矩形","小圆角","大圆角","全圆角"}){
-        const int id=shapes->buttons().size();
-        auto* b=new HoverButton(label);
-        b->setObjectName("ShapeChoice");
-        b->setCheckable(true);
-        QPixmap swatch(56,28);swatch.fill(Qt::transparent);
-        QPainter pen(&swatch);pen.setRenderHint(QPainter::Antialiasing);
-        pen.setPen(QPen(palette().color(QPalette::Mid),3));pen.setBrush(Qt::NoBrush);
-        const int rounding[]={0,6,9,12};
-        pen.drawRoundedRect(QRectF(2,2,52,24),rounding[id],rounding[id]);pen.end();
-        b->setIcon(QIcon(swatch));b->setIconSize(QSize(28,14));
-        shapes->addButton(b,id);
-        b->setChecked(id==current);
-        corners->addWidget(b);
+
+    auto* shapes = new SegmentedChoice({"矩形", "小圆角", "大圆角", "全圆角"});
+    constexpr int previewSize = 16;
+    constexpr int previewScale = 3;
+    const qreal previewRadii[] = {0, 3, 5, 7};
+    for (int id = 0; id < 4; ++id) {
+        QPixmap preview(previewSize * previewScale, previewSize * previewScale);
+        preview.setDevicePixelRatio(previewScale);
+        preview.fill(Qt::transparent);
+        QPainter painter(&preview);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor("#7e8884"), 1.3));
+        const qreal radius = previewRadii[id];
+        painter.drawRoundedRect(QRectF(1, 1, 14, 14), radius, radius);
+        painter.end();
+        shapes->setOptionIcon(id, QIcon(preview), QSize(previewSize, previewSize));
     }
-    corners->addStretch();
-    box->addLayout(corners);
-    connect(shapes,&QButtonGroup::idClicked,this,[this,dark](int id){
-        QSettings().setValue("view/corners",id);
-        applyTheme(dark->isChecked());
+    shapes->setCurrentIndex(qBound(0, QSettings().value("view/corners", 2).toInt(), 3));
+    addSettingRow("控件边框", shapes);
+    shapes->onSelection(this, [this, updateSwatches](int id){
+        QSettings().setValue("view/corners", id);
+        updateSwatches();
+        applyTheme(usesDarkTheme(savedThemeMode()));
     });
-    connect(dark,&QCheckBox::toggled,this,[this](bool enabled){
-        applyTheme(enabled);
-        QSettings().setValue("view/dark",enabled);
-    });
-    auto* viewMode=new ConfigComboBox;
-    viewMode->addItems({"3D 模型","渲染图"});
+    auto* viewMode=new SegmentedChoice({"3D 模型","渲染图"});
     viewMode->setCurrentIndex(m_use3D?0:1);
-    auto* viewRow=new QHBoxLayout;
-    viewRow->addWidget(new QLabel("设备预览"));
-    viewRow->addWidget(viewMode);
-    viewRow->addStretch();
-    box->addLayout(viewRow);
-    connect(viewMode,&QComboBox::currentIndexChanged,this,[this](int index){
+    addSettingRow("设备预览", viewMode);
+    viewMode->onSelection(this, [this](int index){
         m_use3D=index==0;
         QSettings().setValue("view/use3D",m_use3D);
         goTo(m_page);
     });
     box->addSpacing(18);
-    heading("输入");
-    auto* units=new QHBoxLayout;
-    units->addWidget(new QLabel("角度单位"));
-    auto* angleUnit=new ConfigComboBox;
-    angleUnit->addItems({"弧度 (rad)","角度 (°)"});
+    heading("偏好");
+    auto* angleUnit=new SegmentedChoice({"弧度 (rad)","角度 (°)"});
     angleUnit->setCurrentIndex(QSettings().value("view/degrees",false).toBool()?1:0);
-    units->addWidget(angleUnit);
-    units->addStretch();
-    box->addLayout(units);
-    connect(angleUnit,&QComboBox::currentIndexChanged,this,[this](int index){
+    addSettingRow("角度单位", angleUnit);
+    angleUnit->onSelection(this, [this](int index){
         const bool degrees=index==1;
         QSettings().setValue("view/degrees",degrees);
         setConfigDegrees(m_manageConfig,degrees);
         setConfigDegrees(m_light,degrees);
     });
     box->addStretch();
-    row->addWidget(content,5);
-    row->addStretch(1);
     return page;
 }
 
@@ -1199,6 +1363,8 @@ QWidget* MainWindow::buildAxisReset(){
     resetRow->setContentsMargins(0,0,0,0);
 
     auto* target=new ConfigComboBox;
+    target->setProperty("outlinedFormControl", true);
+    target->setFixedHeight(orbi::theme::formControlHeight);
     target->addItems({"通用","SolidWorks","Blender"});
     resetRow->addWidget(target);
     auto* reset=new HoverButton("恢复此配置的六轴参数");
@@ -1227,9 +1393,7 @@ QWidget* MainWindow::configPage(bool lighting){
     },lighting,lighting?nullptr:buildAxisReset());
     if(!lighting){
         m_rateValue=page->findChild<QLabel*>("HidReportRate");
-        auto* output=page->findChild<QCheckBox*>("HostMapping");
-        output->setChecked(m_mapping.enabled());
-        connect(output,&QCheckBox::toggled,this,[this](bool on){m_mapping.setEnabled(on);});
+
         auto* offline=new QGraphicsColorizeEffect(page);
         offline->setColor(QColor(150,150,150));
         offline->setStrength(1.0);
@@ -1295,13 +1459,7 @@ void MainWindow::goTo(int index){
     m_nav[1]->setChecked(index==5);
     if(index==5 && !m_manage){
         m_manage=new QWidget;
-        auto* outer=new QHBoxLayout(m_manage);
-        outer->setContentsMargins(26,0,32,0);
-        outer->addStretch(1);
-        auto* sheet=new QWidget;
-        sheet->setMaximumWidth(640);
-        outer->addWidget(sheet,6);
-        outer->addStretch(1);
+        auto* sheet=makeManagementSheet(m_manage);
         auto* column=new QVBoxLayout(sheet);
         column->setContentsMargins(0,0,0,0);
         column->addWidget(configPage(false),1);
@@ -1315,16 +1473,17 @@ void MainWindow::goTo(int index){
         m_manage->setVisible(index==5);
         if(index==5)m_manage->raise();
     }
-    m_workspace->setVisible(index!=5);
+    auto* grid=static_cast<QGridLayout*>(centralWidget()->layout());
+    grid->setColumnMinimumWidth(0,settings?sidebarWidth:0);
+    m_preferences->setVisible(settings);
+    if(settings)m_preferences->raise();
+    m_workspace->setVisible(index!=5 && !settings);
     if(index==5 || m_managementLayout){
-        auto* grid=static_cast<QGridLayout*>(centralWidget()->layout());
         grid->removeWidget(m_footer);
         grid->addWidget(m_footer,2,0,1,index==5?1:2);
         m_gear->setVisible(!editing && !settings);
     }
     m_managementLayout=index==5;
-    if(settings)m_workspace->setCurrentWidget(m_preferences);
-    else m_workspace->setCurrentIndex(0);
     int view=model?1:0;
     const bool buttons=index==2 || index==3;
     if(buttons && !model)view=2;
@@ -1394,6 +1553,14 @@ void MainWindow::applyTheme(bool dark){
                  "QPushButton#NavBtn:hover,QPushButton#NavBtn:checked {color:%1;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %2,stop:0.88 %3,stop:1 %3);}"
                  "QPushButton#NavBtn:checked {border-left:3px solid %1;}")
              .arg(emphasis,glow.name(QColor::HexArgb),wash.name(QColor::HexArgb),dark?"#ffffff":"#000000");
+    css += QString("QAbstractSpinBox[outlinedFormControl=\"true\"],"
+                   "QComboBox[outlinedFormControl=\"true\"],"
+                   "QWidget#NameField[outlinedFormControl=\"true\"] {border:1px solid %1;}")
+        .arg(orbi::theme::formControlBorder(dark));
+    css += QStringLiteral("QToolTip {background:%1;color:%2;border:1px solid %3;border-radius:8px;"
+                          "padding:7px 10px;font-family:\"Microsoft YaHei\";font-size:13px;}")
+        .arg(dark ? "#29312f" : "#ffffff", dark ? "#f1f5f3" : "#23312d",
+             dark ? "#56615f" : "#d5ded9");
     qApp->setStyleSheet(css);
     m_photo->setDark(dark);
     m_gl->setDark(dark);
