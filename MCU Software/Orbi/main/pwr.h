@@ -45,8 +45,13 @@ class PWR {
 
         bool     isUsbIn() const { return _status.usbin; }
         bool     isCharging() const { return _status.charging; }
+        bool     isFullyCharged() const {
+            return _status.usbin && !_status.charging && _status.battery_mV >= PWR_FULL_MV;
+        }
         uint8_t  getPercent() const { return _status.battery_percent; }
         uint16_t getMillivolts() const { return _status.battery_mV; }
+        uint16_t getMilliampsCharge() const { return _status.charge_mA; }
+        uint16_t getMilliampsDischarge() const { return _status.discharge_mA; }
 
         // Asked by the state machine when it needs to make a decision
         bool     isUsbPlugged() const { return _events.usb_plugged; }
@@ -70,10 +75,11 @@ class PWR {
         Status _status = {};
         Events _events = {};
 
-        static constexpr uint8_t PWR_LOW_PERCENT  = 20;
-        static constexpr uint8_t PWR_CRITICAL_PERCENT = 5;
-        static constexpr float   PWR_PERCENT_ALPHA = 0.12f; // low pass weight per update
-        static constexpr float   PWR_OVER_TEMP_C = 60.0f;
+        static constexpr uint8_t  PWR_LOW_PERCENT  = 20;
+        static constexpr uint8_t  PWR_CRITICAL_PERCENT = 5;
+        static constexpr uint16_t PWR_FULL_MV = 4120;        // 4138mV when fully charged
+        static constexpr float    PWR_PERCENT_ALPHA = 0.12f; // low pass weight per update
+        static constexpr float    PWR_OVER_TEMP_C = 60.0f;
 
         float _percent_f = 0.0f;   // float bat percentage for smoothing
         bool  _prev_usbin = false;

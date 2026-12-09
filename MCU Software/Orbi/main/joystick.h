@@ -31,7 +31,7 @@ class Joystick {
         static constexpr uint16_t CALIB_ZERO_POLL_MS  = 24; // while waiting for the stick to settle
         // keep waiting while the device is not stable (maybe user just turned on the device and still holding it)
         static constexpr uint8_t  CALIB_TRIES         = 30;
-        static constexpr float CALIB_MAX_PP_MT = 1.0f;     // peak to peak over a window
+        static constexpr float CALIB_MAX_PP_MT = 0.65f;     // peak to peak over a window
 
         bool _sample(float out[9]);
         

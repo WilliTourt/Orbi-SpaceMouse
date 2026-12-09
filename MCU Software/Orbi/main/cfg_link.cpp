@@ -439,12 +439,13 @@ void CFGLink::update() {
     Sys &sys = Sys::instance();
 
     uint8_t flags = 0;
-    if (sys.pwr().isUsbIn())      flags |= 0x01;
+    if (sys.pwr().isUsbIn())      flags |= 0x01; // bit 0
     if (sys.pwr().isCharging())   flags |= 0x02;
     if (sys.hid().isEncrypted())  flags |= 0x04;
     if (sys.config().get().calib_valid) flags |= 0x08;
     if (sys.pairingSecondsLeft() != 0)  flags |= 0x10;
     if (sys.hid().isSubscribed()) flags |= 0x20;
+    if (sys.pwr().isFullyCharged()) flags |= 0x40; // bit 6
 
     _status[0] = FW_MAJOR;
     _status[1] = FW_MINOR;

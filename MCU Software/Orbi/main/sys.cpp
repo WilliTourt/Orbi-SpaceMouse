@@ -145,7 +145,8 @@ Led::SysStatusEffect Sys::_pickLedEffect(State s, uint8_t battery, bool usb, boo
 
     switch (s) {
         case State::Running:
-            return (usb && !busy) ? Led::SysStatusEffect::Charging : Led::SysStatusEffect::ReadyUsrEffect;
+            if (usb && !busy && _pwr.isCharging()) return Led::SysStatusEffect::Charging;
+            return Led::SysStatusEffect::ReadyUsrEffect;
         case State::Calibrating: return Led::SysStatusEffect::Calibrating;
         case State::Pairing:     return Led::SysStatusEffect::Pairing;
         case State::Idle:        return Led::SysStatusEffect::Idle;
@@ -424,6 +425,7 @@ void Sys::sysLoop() {
                     _last_bat_percent = bat_percent;
                     xQueueSend(_hid_bat_queue, &bat_percent, 0);
                 }
+                SYS_I("bat %umV %umA/-%umA usb=%d chg=%d done=%d", _pwr.getMillivolts(), _pwr.getMilliampsCharge(), _pwr.getMilliampsDischarge(), _pwr.isUsbIn(), _pwr.isCharging(), _pwr.isChargeDone());
 
                 if (_pwr.getEvents().low_battery && _led_task) {
                     SYS_W("battery low");

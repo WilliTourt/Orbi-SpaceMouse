@@ -4,7 +4,7 @@
 
 
 // NOTE: keep ORBI_VERSION and FW_XXXXX in sync
-#define ORBI_VERSION "1.0.0"
+#define ORBI_VERSION "1.0.1"
 #define FW_MAJOR 1u
 #define FW_MINOR 0u
 #define FW_PATCH 0u
@@ -118,7 +118,13 @@ class Config {
 
         bool load();
         bool save();
-        void reset() { _blob.cfg = {}; }
+        
+        void reset() {
+            _blob.magic    = CFG_MAGIC;
+            _blob.version  = CFG_VERSION;
+            _blob.reserved = 0;
+            _blob.cfg      = {};
+        }
 
         UserConfig&       get()       { return _blob.cfg; }
         const UserConfig& get() const { return _blob.cfg; }
