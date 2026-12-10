@@ -1112,9 +1112,12 @@ QWidget* MainWindow::buildSettings(){
             editor->setColor(initial);
             layout->addWidget(editor);
             auto* actions = new QDialogButtonBox;
-            actions->addButton("取消", QDialogButtonBox::RejectRole);
+            auto* cancel = actions->addButton("取消", QDialogButtonBox::RejectRole);
+            StudioDialog::styleButton(*cancel, false);
             auto* apply = actions->addButton("应用", QDialogButtonBox::AcceptRole);
-            apply->setObjectName("DialogPrimary");
+            StudioDialog::styleButton(*apply, true);
+            apply->setDefault(true);
+            apply->setFocus();
             layout->addWidget(actions);
             connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
             connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -1504,7 +1507,7 @@ QWidget* MainWindow::buildAxisReset(){
 
     connect(reset,&QPushButton::clicked,this,[this,target]{
         const int i=target->currentIndex();
-        if(StudioDialog::question(this,"恢复轴设置","将「"+target->currentText()+"」的六轴灵敏度、死区、方向、响应曲线和平滑参数恢复为默认值？")!=QMessageBox::Yes)return;
+        if(StudioDialog::question(this,"恢复轴设置","将「"+target->currentText()+"」的六轴灵敏度、死区、方向、响应曲线和平滑参数恢复为默认值？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         oc::AxisSettings defaults;
         const auto base=oc::profiles::mouseWheel();
         defaults.deadzone=base.deadzone;defaults.curve=base.responseCurve;defaults.smooth=base.smooth;
@@ -1669,7 +1672,6 @@ void MainWindow::applyTheme(bool dark){
             css.replace(tone,tone=="#126c69"?accent.name():tint.name(),Qt::CaseInsensitive);
         }
     }
-    css += StudioDialog::buttonStyle(dark);
     const QString emphasis=palette.color(QPalette::Highlight).name();
     css+=QString("QLabel#AxisValue {color:%1;font-size:12px;font-weight:500;}"
                  "QLabel#BatteryText {color:%1;font-weight:500;}"

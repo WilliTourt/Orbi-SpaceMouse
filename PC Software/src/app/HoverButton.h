@@ -35,7 +35,7 @@ protected:
         QPainter p(this);
         const double inset=press.currentValue().toDouble();
         p.translate(width()*.5,height()*.5);
-        p.scale(1.-.025*inset,1.-.045*inset);
+        p.scale(1.-.025*inset,1.-(centerIcon?.025:.045)*inset);
         p.translate(-width()*.5,-height()*.5);
         const QIcon normalIcon = opt.icon;
         auto drawButton = [&] {

@@ -1,10 +1,13 @@
-﻿#include "StudioDialog.h"
+#include "StudioDialog.h"
+#include "Theme.h"
 
+#include <QApplication>
 #include <QDialogButtonBox>
-#include <QHBoxLayout>
+#include <QGridLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QPushButton>
+#include <QStyle>
 #include <QVBoxLayout>
 
 QVBoxLayout* StudioDialog::layoutFor(QDialog& dialog)
@@ -16,42 +19,40 @@ QVBoxLayout* StudioDialog::layoutFor(QDialog& dialog)
     return layout;
 }
 
-QHBoxLayout* StudioDialog::heading(const QString& title, const QString& message, const QString& icon)
+QGridLayout* StudioDialog::heading(const QString& title, const QString& message, const QString& icon)
 {
-    auto* row = new QHBoxLayout;
-    row->setSpacing(14);
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing(14);
+    grid->setVerticalSpacing(8);
+    grid->setColumnStretch(1, 1);
     auto* symbol = new QLabel;
     symbol->setPixmap(QIcon(icon).pixmap(QSize(44, 44), symbol->devicePixelRatioF()));
-    row->addWidget(symbol, 0, Qt::AlignTop);
-
-    auto* copy = new QVBoxLayout;
-    copy->setSpacing(5);
+    grid->addWidget(symbol, 0, 0);
     auto* heading = new QLabel(title);
     heading->setTextFormat(Qt::PlainText);
-    auto font = heading->font();
-    font.setBold(true);
-    font.setPixelSize(17);
-    heading->setFont(font);
-    copy->addWidget(heading);
+    heading->setStyleSheet("font-size:17px;font-weight:700;");
+    grid->addWidget(heading, 0, 1, Qt::AlignVCenter);
     if (!message.isEmpty()) {
         auto* body = new QLabel(message);
         body->setTextFormat(Qt::PlainText);
         body->setWordWrap(true);
-        copy->addWidget(body);
+        body->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        grid->addWidget(body, 1, 1);
     }
-    row->addLayout(copy, 1);
-    return row;
+    return grid;
 }
 
-QString StudioDialog::buttonStyle(bool dark)
+void StudioDialog::styleButton(QPushButton& button, bool primary)
 {
-    return QStringLiteral(R"(
-        QDialogButtonBox QPushButton {min-width:64px;padding:7px 12px;}
-        QDialogButtonBox QPushButton#DialogPrimary {background:%1;color:%2;}
-        QDialogButtonBox QPushButton#DialogPrimary:hover {background:%3;}
-        QDialogButtonBox QPushButton:focus {border:2px solid %4;padding:5px 10px;}
-    )").arg(dark ? "#8ad6c6" : "#126c69", dark ? "#153b35" : "#ffffff",
-            dark ? "#ade7da" : "#0e5855", dark ? "#a4e3d2" : "#126c69");
+    const int corners = qApp->property("controlCorners").toInt();
+    const int radius = corners == 3 ? orbi::theme::footerControlHeight / 2
+                                    : orbi::theme::controlRadius(corners);
+    button.setObjectName(primary ? "Apply" : "ReadDeviceConfig");
+    button.setFixedHeight(orbi::theme::footerControlHeight);
+    button.setMinimumWidth(88);
+    button.setProperty("orbiRadius", radius);
+    button.style()->unpolish(&button);
+    button.style()->polish(&button);
 }
 
 namespace {
@@ -61,21 +62,23 @@ QMessageBox::StandardButton showMessage(QWidget* parent, const QString& title, c
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(title);
-    dialog.setFixedWidth(400);
+    dialog.setFixedWidth(460);
     auto* layout = StudioDialog::layoutFor(dialog);
     layout->addLayout(StudioDialog::heading(title, message, icon));
     auto* actions = new QDialogButtonBox(buttons);
     layout->addWidget(actions);
     if (auto* ok = actions->button(QDialogButtonBox::Ok)) {
         ok->setText(QStringLiteral("确定"));
-        ok->setObjectName("DialogPrimary");
+        StudioDialog::styleButton(*ok, true);
     }
     if (auto* yes = actions->button(QDialogButtonBox::Yes)) {
         yes->setText(QStringLiteral("确认"));
-        yes->setObjectName("DialogPrimary");
+        StudioDialog::styleButton(*yes, defaultButton != QDialogButtonBox::No);
     }
-    if (auto* no = actions->button(QDialogButtonBox::No))
+    if (auto* no = actions->button(QDialogButtonBox::No)) {
         no->setText(QStringLiteral("取消"));
+        StudioDialog::styleButton(*no, defaultButton == QDialogButtonBox::No);
+    }
     auto* defaultAction = actions->button(defaultButton);
     if (!defaultAction)
         defaultAction = actions->button(buttons.testFlag(QDialogButtonBox::Yes)

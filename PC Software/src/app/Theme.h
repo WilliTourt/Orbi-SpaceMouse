@@ -308,12 +308,13 @@ inline QString colors(bool dark,int corners=2)
         #ColorPreview {border-radius:%2px;}
         QCheckBox::indicator {border-radius:%5px;}
         QWidget#StatusBadge:hover {background:%4;}
+        QPushButton#Gear:hover, QPushButton#Gear:focus {background:%4;}
     )QSS").arg(radius).arg(qMin(radius,13)).arg(dark?"#a4e3d2":"#126c69",dark?"#36544c":"#cce6db").arg(corners==0?0:corners==1?4:corners==2?6:8);
     // Use the actual control geometry while keeping Qt's antialiased edge coverage.
     for(int r=0;r<=64;++r){
         const QString property=QStringLiteral("[orbiRadius=\"%1\"]").arg(r);
         QStringList selectors={"QWidget"+property};
-        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ViewToggle","Gear","BackButton","Command","NameField","ColorPreview","ShortcutField"})
+        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ReadDeviceConfig","ViewToggle","Gear","BackButton","Command","NameField","ColorPreview","ShortcutField"})
             selectors.append("#"+QString::fromLatin1(name)+property);
         css+=selectors.join(",")+QStringLiteral(" {border-radius:%1px;}").arg(r);
     }

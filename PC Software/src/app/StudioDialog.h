@@ -1,14 +1,15 @@
-﻿#pragma once
+#pragma once
 
 #include <QMessageBox>
 
-class QHBoxLayout;
+class QGridLayout;
+class QPushButton;
 class QVBoxLayout;
 
 namespace StudioDialog {
 QVBoxLayout* layoutFor(QDialog& dialog);
-QHBoxLayout* heading(const QString& title, const QString& message, const QString& icon);
-QString buttonStyle(bool dark);
+QGridLayout* heading(const QString& title, const QString& message, const QString& icon);
+void styleButton(QPushButton& button, bool primary);
 void information(QWidget* parent, const QString& title, const QString& message);
 void warning(QWidget* parent, const QString& title, const QString& message);
 QMessageBox::StandardButton question(

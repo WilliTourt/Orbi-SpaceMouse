@@ -901,7 +901,7 @@ public:
     }
     auto dirty=[this]{return std::any_of(fields.begin(),fields.end(),[](const Field& f){return f.value()!=f.displayed;});};
     QObject::connect(refresh,&QPushButton::clicked,this,[=,this]{
-        if(save->isEnabled() && dirty() && StudioDialog::question(this,"读取设备配置","放弃尚未写入的修改？")!=QMessageBox::Yes)return;
+        if(save->isEnabled() && dirty() && StudioDialog::question(this,"读取设备配置","放弃尚未写入的修改？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         retryEntryRead=false;preserveDraft=false;id.clear();run({},{});
     });
     QObject::connect(save,&QPushButton::clicked,this,[=,this]{
