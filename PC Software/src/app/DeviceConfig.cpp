@@ -13,7 +13,7 @@
 #include <QDialog>
 #include <QTabWidget>
 #include <QLineEdit>
-#include <QCheckBox>
+#include "AnimatedCheckBox.h"
 #include "ConfigComboBox.h"
 #include "SegmentedChoice.h"
 #include "ColorEditor.h"
@@ -122,7 +122,25 @@ struct Inbox {
     }
 };
 struct Result { QString error,id; QByteArray config,status; };
-QString deviceSerial(QString id){
+struct DeviceDisValues {
+    QString serial;
+    QString hardwareRevision;
+};
+
+QString readDisString(const GattDeviceService& service, const winrt::guid& uuid)
+{
+    try {
+        auto fields = gattResult(service.GetCharacteristicsForUuidAsync(uuid));
+        if (fields.Status() != GattCommunicationStatus::Success || !fields.Characteristics().Size())
+            return {};
+        auto value = gattResult(fields.Characteristics().GetAt(0).ReadValueAsync(BluetoothCacheMode::Uncached));
+        if (value.Status() == GattCommunicationStatus::Success)
+            return QString::fromUtf8(bytes(value.Value())).trimmed();
+    } catch (const winrt::hresult_error&) {} catch (const QString&) {}
+    return {};
+}
+
+DeviceDisValues readDeviceInformation(QString id){
     try {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
@@ -132,13 +150,12 @@ QString deviceSerial(QString id){
         if(!dev)return {};
         auto info=gattResult(dev.GetGattServicesForUuidAsync(GattServiceUuids::DeviceInformation()));
         if(info.Status()!=GattCommunicationStatus::Success || !info.Services().Size())return {};
-        auto fields=gattResult(info.Services().GetAt(0).GetCharacteristicsForUuidAsync(GattCharacteristicUuids::SerialNumberString()));
-        if(fields.Status()!=GattCommunicationStatus::Success || !fields.Characteristics().Size())return {};
-        auto value=gattResult(fields.Characteristics().GetAt(0).ReadValueAsync(BluetoothCacheMode::Uncached));
-        if(value.Status()==GattCommunicationStatus::Success){
-            const QString serial=QString::fromLatin1(bytes(value.Value())).trimmed();
-            if(serial.size()==16 && serial.startsWith("ORBI") && serial.mid(4).contains(QRegularExpression("^[0-9A-Fa-f]{12}$")))return serial;
-        }
+        auto dis = info.Services().GetAt(0);
+        QString serial = readDisString(dis, GattCharacteristicUuids::SerialNumberString());
+        if (serial.size() != 16 || !serial.startsWith("ORBI") ||
+            !serial.mid(4).contains(QRegularExpression("^[0-9A-Fa-f]{12}$")))
+            serial.clear();
+        return {serial, readDisString(dis, GattCharacteristicUuids::HardwareRevisionString())};
     } catch(const winrt::hresult_error&) {} catch(const QString&) {}
     return {};
 }
@@ -384,8 +401,8 @@ class ConfigPage final : public QWidget {
             radioSample=latest;
         } catch(const winrt::hresult_error&){stopSignalScan();}
     }
-    QString serialDevice;
-    int serialGeneration=0;
+    QString informationDevice;
+    int informationGeneration=0;
     std::function<void()> onEnter;
     QFutureWatcher<LinkStatus> statusWatcher;
     QByteArray currentConfig;
@@ -409,6 +426,8 @@ public:
     ConfigPage(QWidget* parent, ConfigReceived received, bool lighting, QWidget* resetControls) : QWidget(parent) {
     auto* layout=new QVBoxLayout(this);
     auto* message=new QLabel("正在读取设备配置…");
+    if (!lighting)
+        message->setObjectName("DeviceConfigFeedback");
     message->setWordWrap(true);
     layout->setContentsMargins(0,0,0,0);
     auto* tabs=new QScrollArea;
@@ -442,6 +461,10 @@ public:
     column->insertWidget(0,about->parentWidget());
     auto* firmware=new QLabel("—");
     about->addRow("固件版本",firmware);
+    auto* hardwareRevision = new QLabel("—");
+    hardwareRevision->setTextFormat(Qt::PlainText);
+    hardwareRevision->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    about->addRow("硬件版本", hardwareRevision);
     auto* serial=new QLabel;
     serial->setObjectName("SerialNumber");
     serial->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -499,7 +522,7 @@ public:
         auto* row=new QHBoxLayout;
         QList<QCheckBox*> boxes;
         for(const auto& name:names){
-            auto* box=new QCheckBox(name);row->addWidget(box);boxes.append(box);
+            auto* box=new AnimatedCheckBox(name);row->addWidget(box);boxes.append(box);
         }
         form->addRow(label,row);
         fields.append({offset,1,[boxes](auto b){
@@ -716,8 +739,11 @@ public:
     unitControls.append(renderOffsets);
     for(auto& update:unitControls)update(QSettings().value("view/degrees",false).toBool());
     auto* bottom=new QHBoxLayout;
+    bottom->setSpacing(12);
     auto* refresh=new HoverButton("读取设备配置");
     auto* save=new HoverButton("应用到设备");
+    save->setObjectName("Apply");
+    refresh->setObjectName("ReadDeviceConfig");
     // The lighting page already sits inside the inspector's footer margin.
     bottom->setContentsMargins(0,6,12,lighting?0:orbi::theme::footerBottomMargin);
     refresh->setFixedHeight(orbi::theme::footerControlHeight);
@@ -727,6 +753,7 @@ public:
     } else {
         message->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
         bottom->addWidget(message,1);
+        bottom->addSpacing(4);
     }
     bottom->addWidget(refresh, 0, Qt::AlignBottom);
     bottom->addWidget(save, 0, Qt::AlignBottom);
@@ -770,20 +797,26 @@ public:
     populate=[=,this](const DeviceSnapshot& r){
         if(r.config.isEmpty()){
             firmware->setText("—");
-            ++serialGeneration;
-            serialDevice.clear();
+            ++informationGeneration;
+            informationDevice.clear();
             serial->setText("—");
-        } else if(!lighting && serialDevice!=r.id){
-            serialDevice=r.id;
-            const int ticket=++serialGeneration;
+            hardwareRevision->setText("—");
+        } else if(!lighting && informationDevice!=r.id){
+            informationDevice=r.id;
+            const int ticket=++informationGeneration;
             serial->setText("读取中…");
-            auto* lookup=new QFutureWatcher<QString>(this);
-            connect(lookup,&QFutureWatcher<QString>::finished,this,[this,lookup,serial,ticket]{
-                const QString value=lookup->result();
+            hardwareRevision->setText("读取中…");
+            auto* lookup = new QFutureWatcher<DeviceDisValues>(this);
+            connect(lookup, &QFutureWatcher<DeviceDisValues>::finished, this,
+                    [this, lookup, serial, hardwareRevision, ticket] {
+                const auto info = lookup->result();
                 lookup->deleteLater();
-                if(ticket==serialGeneration)serial->setText(value.isEmpty()?"未读取到":value);
+                if (ticket != informationGeneration)
+                    return;
+                serial->setText(info.serial.isEmpty() ? "未读取到" : info.serial);
+                hardwareRevision->setText(info.hardwareRevision.isEmpty() ? "未读取到" : info.hardwareRevision);
             });
-            lookup->setFuture(QtConcurrent::run(deviceSerial,r.id));
+            lookup->setFuture(QtConcurrent::run(readDeviceInformation, r.id));
         }
         refresh->setEnabled(true);
         if(r.config.isEmpty()){

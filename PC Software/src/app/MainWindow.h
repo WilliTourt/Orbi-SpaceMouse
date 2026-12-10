@@ -84,7 +84,7 @@ private:
     QCheckBox* m_hostMapping=nullptr;
     QWidget *m_manage=nullptr, *m_light=nullptr, *m_preferences=nullptr;
     QPushButton *m_back=nullptr, *m_gear=nullptr, *m_apply=nullptr;
-    QLabel *m_name=nullptr;
+    QPushButton *m_name=nullptr;
     AxisSelector *m_selector=nullptr,*m_modelAxes=nullptr;
     BatteryIndicator* m_batteryIcon=nullptr;
     QLineEdit* m_search=nullptr;

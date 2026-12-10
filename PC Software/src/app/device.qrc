@@ -1,4 +1,6 @@
 <RCC><qresource prefix="/">
+<file alias="fonts/UbuntuMono.ttf">../../resources/fonts/UbuntuMono[wght].ttf</file>
+    <file alias="fonts/Aroin.otf">../../resources/fonts/Aroin-Regular.otf</file>
 <file>art/status-run.svg</file>
 <file>art/status-usb.svg</file>
 <file>art/status-charge.svg</file>

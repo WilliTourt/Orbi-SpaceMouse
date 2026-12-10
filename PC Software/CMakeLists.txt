@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 1.1.1 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.1.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -234,3 +234,5 @@ target_compile_options(OrbiRpcBridge PRIVATE /utf-8 /W3)
 install(TARGETS OrbiStudio OrbiRpcBridge OrbiSolidWorks OrbiTdxShim RUNTIME DESTINATION .)
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
 include(InstallRequiredSystemLibraries)
+
+install(FILES resources/fonts/UBUNTU-FONT-LICENCE-1.0.txt DESTINATION licenses)

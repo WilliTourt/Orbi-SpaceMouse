@@ -61,7 +61,6 @@ QMainWindow, #Root {
 #DeviceName {
     color: #1c1c1e;
     font-family: "Aroin", "Microsoft YaHei";
-    font-size: 36pt;
     font-weight: 400;
 }
 #InspectorTitle { font-size:22px;font-weight:500; }
@@ -194,7 +193,6 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 #Root,#TopBar,#Sidebar,#Content { background:#fafafa; border:none; }
 #Gear {font-family:"Segoe UI Symbol";font-size:27px;border:none;background:transparent;padding:0 6px;}
 #StatusBadge {background:white;border:1px solid #dce1df;border-radius:6px;}
-#Apply {background:#126c69;color:white;border:none;border-radius:6px;padding:10px;}
 #Inspector {background:white; border:0;border-left:1px solid #dae4df;border-radius:0;}
 QPushButton#Mode,QPushButton#PartLabel,QPushButton#Action {
  background:white; color:#393446; border:1px solid #e3e0e6; border-radius:7px; padding:8px 12px;
@@ -247,7 +245,6 @@ inline QString colors(bool dark,int corners=2)
         QComboBox,QSpinBox,QDoubleSpinBox {padding:7px 26px 7px 12px;min-height:24px;max-height:24px;}
         
         QLineEdit#ActionSearch {padding:8px 12px;}
-        QPushButton#Apply {padding:12px 20px;}
         QCheckBox::indicator {width:15px;height:15px;border:1px solid %5;border-radius:1px;background:transparent;}
         QCheckBox::indicator:checked {border:1px solid #126c69;background:#126c69;image:url(:/art/check.svg);}
         QCheckBox::indicator:disabled {border-color:#9ba3a0;}
@@ -298,7 +295,13 @@ inline QString colors(bool dark,int corners=2)
     )QSS").arg(dark?"#535c59":"#d5ded9",dark?"#76cdbc":"#16756c",dark?"#daf9ef":"#f4fffc");
     css+=QStringLiteral(R"QSS(
         #BackButton {font-size:22px;font-weight:500;background:transparent;padding:6px 10px;border:none;border-radius:%1px;}
-        QPushButton#BackButton:hover {background:%4;}
+        QPushButton#DeviceName {text-align:left;background:transparent;border:none;padding:6px 10px;border-radius:%1px;}
+        QPushButton#BackButton:hover, QPushButton#DeviceName[deviceBack="true"]:hover {
+            background:transparent;color:%3;
+        }
+        QPushButton#BackButton:focus, QPushButton#DeviceName[deviceBack="true"]:focus {
+            background:transparent;
+        }
         QPushButton#ProfileTab,QPushButton#Command {border:none;border-radius:%1px;}
         QPushButton#ProfileTab:checked {background:%4;color:%3;}
         #ColorPreview {border-radius:%2px;}
@@ -329,6 +332,38 @@ inline QString colors(bool dark,int corners=2)
         QLabel#DeviceStatusIcon[deviceStatus="warning"] {background:#8b561f;}
         QLabel#DeviceStatusIcon[deviceStatus="error"] {background:#a2404c;}
     )QSS");
+    css += QStringLiteral(R"QSS(
+        QPushButton#Apply, QPushButton#ReadDeviceConfig {
+            padding: 6px 15px;
+            border: 1px solid transparent;
+        }
+        QPushButton#Apply {background: %1; color: %2;}
+        QPushButton#Apply:hover {background: %3;}
+        QPushButton#Apply:pressed {background: %4;}
+        QPushButton#ReadDeviceConfig {background: transparent; color: %5; border-color: %6;}
+        QPushButton#ReadDeviceConfig:hover {background: %7;}
+        QPushButton#ReadDeviceConfig:pressed {background: %8;}
+        QPushButton#Apply:focus, QPushButton#ReadDeviceConfig:focus {border-color: %5;}
+        QPushButton#Apply:disabled, QPushButton#ReadDeviceConfig:disabled {
+            background: %9; color: %10; border-color: transparent;
+        }
+    )QSS").arg(dark ? "#a4e3d2" : "#126c69", dark ? "#153b35" : "#ffffff",
+               dark ? "#b7ecdf" : "#176f6b", dark ? "#82d3c2" : "#105653",
+               dark ? "#a4e3d2" : "#126c69", dark ? "#56615f" : "#b6c8c1",
+               dark ? "#344947" : "#e7f1ed", dark ? "#436158" : "#d5e9df",
+               dark ? "#353b3a" : "#e9eeeb", dark ? "#a3adaa" : "#66736e");
+    css += QStringLiteral(R"QSS(
+        QLabel#DeviceConfigFeedback {
+            background: %1;
+            color: %2;
+            border-left: 3px solid %3;
+            border-radius: %4px;
+            padding: 5px 12px;
+            font-weight: 700;
+        }
+        QLabel#ActionTitle {font-weight: 700;}
+    )QSS").arg(dark ? "#324943" : "#e7f1ed", dark ? "#a4e3d2" : "#126c69",
+               dark ? "#82d3c2" : "#126c69").arg(corners == 3 ? footerControlHeight / 2 : radius);
     return css;
 }
 
@@ -338,6 +373,7 @@ inline void apply(QApplication& app)
     QFont f(QStringList{QStringLiteral("Ubuntu Mono"), QStringLiteral("Microsoft YaHei")}, 9);
     f.setStyleStrategy(QFont::StyleStrategy(QFont::PreferAntialias | QFont::NoSubpixelAntialias));
     f.setHintingPreference(QFont::PreferNoHinting);
+    f.setWeight(QFont::Medium);
     f.setWeight(QFont::Medium);
     app.setFont(f);
 }

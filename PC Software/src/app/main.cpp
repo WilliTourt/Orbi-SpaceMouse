@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QFontDatabase>
 #include <QIcon>
 #include <QTimer>
 #include <QString>
@@ -25,6 +26,10 @@ int main(int argc, char** argv)
     QApplication::setApplicationVersion(QStringLiteral(ORBI_VERSION));
 
     app.setWindowIcon(QIcon(":/art/orbi.ico"));
+    if (QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/UbuntuMono.ttf")) < 0)
+        qWarning("Unable to load the bundled Ubuntu Mono font.");
+    if (QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Aroin.otf")) < 0)
+        qWarning("Unable to load the bundled Aroin font.");
     orbi::theme::apply(app);
     QApplication::styleHints()->setToolTipWakeUpDelay(std::chrono::milliseconds(40));
     const bool shotMode = (argc >= 3 && std::strcmp(argv[1], "--screenshot") == 0);

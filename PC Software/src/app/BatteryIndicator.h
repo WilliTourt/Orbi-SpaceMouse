@@ -20,10 +20,11 @@ protected:
     {
         const bool dark = qApp->property("darkTheme").toBool();
         const QColor outline(dark ? "#a6bcb6" : "#52706a");
-        QColor fill = qApp->palette().color(QPalette::Highlight);
-        if (!isCharging && level >= 0 && level <= 25)
-            fill = level <= 10 ? QColor(dark ? "#ff9e9a" : "#bd4248")
-                               : QColor(dark ? "#ffd097" : "#a9611d");
+        QColor fill(dark ? "#82dfa4" : "#2b8a51");
+        if (level >= 0 && level <= 10)
+            fill = QColor(dark ? "#ff9e9a" : "#bd4248");
+        else if (level >= 0 && level <= 25)
+            fill = QColor(dark ? "#ffda79" : "#c39019");
 
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
@@ -39,7 +40,7 @@ protected:
         } else if (level > 0) {
             painter.setPen(Qt::NoPen);
             painter.setBrush(fill);
-            painter.drawRoundedRect(QRectF(4.5, 6, 16 * level / 100.0, 6), 1, 1);
+            painter.drawRoundedRect(QRectF(3.5, 5, 18 * level / 100.0, 8), 1, 1);
         }
     }
 

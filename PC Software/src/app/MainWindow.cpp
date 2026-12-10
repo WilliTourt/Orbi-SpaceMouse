@@ -43,7 +43,7 @@
 #include <QButtonGroup>
 #include <QSlider>
 #include <QWheelEvent>
-#include <QCheckBox>
+#include "AnimatedCheckBox.h"
 #include <QSignalBlocker>
 #include <QProcess>
 #include <QFile>
@@ -239,31 +239,86 @@ public:
 };
 
 // Reveal a fixed-width page without reflowing its form during the slide.
-class DeviceTitle final : public QLabel {
+class DeviceTitle final : public HoverButton {
 public:
     DeviceTitle(){
         setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-        setTextFormat(Qt::PlainText);
+        setFocusPolicy(Qt::NoFocus);
+    }
+    void setBackIcon(const QIcon& icon){
+        backIcon = icon;
+        if (canGoBack)
+            setIcon(backIcon);
+    }
+    void setBackEnabled(bool enabled){
+        setSizePolicy(enabled ? QSizePolicy::Preferred : QSizePolicy::Ignored, QSizePolicy::Preferred);
+        canGoBack = enabled;
+        setIcon(enabled ? backIcon : QIcon{});
+        setAttribute(Qt::WA_TransparentForMouseEvents, !enabled);
+        setFocusPolicy(enabled ? Qt::StrongFocus : Qt::NoFocus);
+        setCursor(enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        fitText();
     }
     void setDeviceName(const QString& name){
         fullName=name;
         fitText();
+        updateGeometry();
+    }
+    QSize sizeHint() const override {
+        if (!canGoBack)
+            return HoverButton::sizeHint();
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        QFont titleFont = font();
+        titleFont.setPointSizeF(maximumPointSize);
+        option.fontMetrics = QFontMetrics(titleFont);
+        option.text = fullName;
+        const int width = option.fontMetrics.horizontalAdvance(fullName) + iconSize().width() + 4;
+        const int height = qMax(option.fontMetrics.height(), iconSize().height());
+        return style()->sizeFromContents(QStyle::CT_PushButton, &option, QSize(width, height), this);
+    }
+    QSize minimumSizeHint() const override {
+        return QSize(0, sizeHint().height());
     }
 protected:
     void resizeEvent(QResizeEvent* event) override {
-        QLabel::resizeEvent(event);
+        HoverButton::resizeEvent(event);
         fitText();
     }
     void changeEvent(QEvent* event) override {
-        QLabel::changeEvent(event);
+        HoverButton::changeEvent(event);
         if(event->type()==QEvent::FontChange || event->type()==QEvent::StyleChange)fitText();
     }
 private:
     void fitText(){
-        const auto fitted=fontMetrics().elidedText(fullName,Qt::ElideRight,contentsRect().width());
+        if (m_fitting)
+            return;
+        m_fitting = true;
+        QFont titleFont = font();
+        constexpr qreal minimumPointSize = 18;
+        constexpr qreal fullSizeWidth = 460;
+        const int availableWidth = qMax(1, contentsRect().width() - 20 - (canGoBack ? iconSize().width() + 4 : 0));
+        const qreal preferredSize = canGoBack ? maximumPointSize :
+            std::clamp(maximumPointSize * availableWidth / fullSizeWidth, minimumPointSize, maximumPointSize);
+        titleFont.setPointSizeF(preferredSize);
+        while (titleFont.pointSizeF() > minimumPointSize) {
+            const QFontMetrics metrics(titleFont);
+            if (metrics.horizontalAdvance(fullName) <= availableWidth)
+                break;
+            titleFont.setPointSizeF(qMax(minimumPointSize, titleFont.pointSizeF() - 1));
+        }
+        const QString sizeStyle = QStringLiteral("font-size:%1pt;").arg(titleFont.pointSizeF());
+        if (styleSheet() != sizeStyle)
+            setStyleSheet(sizeStyle);
+        const auto fitted = fontMetrics().elidedText(fullName, Qt::ElideRight, availableWidth);
         setText(fitted);
-        setToolTip(fitted!=fullName?fullName:QString{});
+        setToolTip(fitted != fullName ? fullName : QString{});
+        m_fitting = false;
     }
+    static constexpr qreal maximumPointSize = 36;
+    QIcon backIcon;
+    bool canGoBack = false;
+    bool m_fitting = false;
     QString fullName;
 };
 
@@ -454,7 +509,7 @@ MainWindow::MainWindow(QWidget* parent)
         if (savedThemeMode() == SystemTheme)
             applyTheme(scheme == Qt::ColorScheme::Dark);
     });
-    connect(new QShortcut(QKeySequence(Qt::Key_Escape),this),&QShortcut::activated,this,[this]{if(m_back->isVisible())m_back->click();});
+    connect(new QShortcut(QKeySequence(Qt::Key_Escape),this),&QShortcut::activated,this,[this]{if(m_back->isVisible())m_back->click();else if(m_page>=1 && m_page<=4)m_name->click();});
 
     m_profile=oc::profiles::mouseWheel();
     for(int profile=0;profile<3;++profile){
@@ -824,35 +879,35 @@ QWidget* MainWindow::buildTopBar()
     h->setContentsMargins(32, 10, 30, 4);
     h->setSpacing(10);
 
-    m_back=new HoverButton("←");
+    m_back=new HoverButton("设置");
+    m_back->setStyleSheet("font-weight:700;");
+    m_back->setIconSize(QSize(18,18));
     m_back->setObjectName("BackButton");
     m_back->setAccessibleName("返回");
     connect(m_back,&QPushButton::clicked,this,[this]{goTo(m_page==6 ? m_returnPage : 0);});
     h->addWidget(m_back,0,Qt::AlignLeft|Qt::AlignVCenter);
     m_name=new DeviceTitle;
-    m_name->setContentsMargins(10,0,20,0);
+    m_name->setIconSize(QSize(18,18));
+    connect(m_name,&QPushButton::clicked,this,[this]{if(m_page>=1 && m_page<=4)goTo(0);});
     m_name->setObjectName("DeviceName");
-    h->addWidget(m_name,1);
+    h->addWidget(m_name,1,Qt::AlignVCenter);
     auto* headerSpace=new QWidget;
     headerSpace->setObjectName("HeaderSpace");
     h->addWidget(headerSpace,1);
     m_profiles=new QWidget;
     auto* apps=new QHBoxLayout(m_profiles);
     apps->setSpacing(10);
-    m_hostMapping = new QCheckBox("主机输入");
-    m_hostMapping->setObjectName("HostMappingToggle");
-    m_hostMapping->setChecked(m_mapping.enabled());
     auto* mouseOutput = new QWidget(m_profiles);
     mouseOutput->setObjectName("MouseOutputControl");
     auto* mouseOutputLayout = new QHBoxLayout(mouseOutput);
     mouseOutputLayout->setContentsMargins(0,0,0,0);
     mouseOutputLayout->setSpacing(8);
-    auto* mouseOutputLabel = new QLabel("鼠标输出");
-    m_hostMapping = new QCheckBox;
+    auto* mouseOutputLabel = new QLabel("模拟鼠标");
+    m_hostMapping = new AnimatedCheckBox;
     m_hostMapping->setObjectName("HostMappingToggle");
-    m_hostMapping->setAccessibleName("鼠标输出");
+    m_hostMapping->setAccessibleName("模拟鼠标");
     m_hostMapping->setChecked(m_mapping.enabled());
-    const QString outputHint = QStringLiteral("Rx 控制上下移动，Ry 控制左右移动，Z 控制滚轮。");
+    const QString outputHint = QStringLiteral("通用配置下，用摇杆控制鼠标指针。Rx/Ry 分别控制上下/左右移动。");
     mouseOutput->setToolTip(outputHint);
     mouseOutputLabel->setToolTip(outputHint);
     m_hostMapping->setToolTip(outputHint);
@@ -1147,7 +1202,9 @@ QWidget* MainWindow::buildContent()
     auto* actions = new QWidget;
     auto* list = new QVBoxLayout(actions);
     list->setContentsMargins(0,16,0,0);
-    list->addWidget(new QLabel("单击时执行"));
+    auto* actionTitle = new QLabel("单击时执行");
+    actionTitle->setObjectName("ActionTitle");
+    list->addWidget(actionTitle);
     list->addSpacing(8);
     m_search=new QLineEdit;
     m_search->setObjectName("ActionSearch");
@@ -1322,7 +1379,7 @@ QWidget* MainWindow::buildFeelPage()
     addDescription("以单侧满量程为基准。设为 10% 时，中心两侧各 10% 的输入归零。");
     rv->addWidget(makeRow("灵敏度",m_scaleSlider,m_scaleValue,5,300,100));
     addDescription("处理后信号的倍率。100% 为原倍率，200% 加倍，达到满量程后封顶。");
-    m_reverseCheck = new QCheckBox(QStringLiteral("反相（这个轴的方向反过来）"));
+    m_reverseCheck = new AnimatedCheckBox(QStringLiteral("反相（这个轴的方向反过来）"));
     m_reverseCheck->setCursor(Qt::PointingHandCursor);
     connect(m_reverseCheck,&QCheckBox::toggled,this,&MainWindow::saveFeel);
     rv->addWidget(m_reverseCheck);
@@ -1433,11 +1490,16 @@ void MainWindow::goTo(int index){
     else if(!same && editing && previous>=1 && previous<=4)static_cast<FrameFade*>(m_detailFade)->capture();
     m_page=index;
     m_selected=editing ? index-1 : -1;
-    m_back->setVisible(editing || settings);
-    m_back->setText(settings?"←  设置":"←");
-    m_back->setAccessibleName(settings?"设置，返回":"返回");
+    m_back->setVisible(settings);
+    m_name->setProperty("deviceBack", editing);
+    m_name->style()->unpolish(m_name);
+    m_name->style()->polish(m_name);
+    static_cast<DeviceTitle*>(m_name)->setBackEnabled(editing);
     m_name->setVisible(!settings);
-    m_header->findChild<QWidget*>("HeaderSpace")->setVisible(settings);
+    auto* headerLayout = static_cast<QHBoxLayout*>(m_header->layout());
+    headerLayout->setAlignment(m_name, editing ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignVCenter);
+    headerLayout->setStretchFactor(m_name, editing ? 0 : 1);
+    m_header->findChild<QWidget*>("HeaderSpace")->setVisible(editing || settings);
     updateDeviceTitle();
     auto* viewControls=m_profiles->parentWidget();
     const bool showViewControls=index<=3;
@@ -1571,6 +1633,7 @@ void MainWindow::applyTheme(bool dark){
              .arg(emphasis,glow.name(QColor::HexArgb),wash.name(QColor::HexArgb),dark?"#ffffff":"#000000");
     css += QString("QAbstractSpinBox[outlinedFormControl=\"true\"],"
                    "QComboBox[outlinedFormControl=\"true\"],"
+                   "QPushButton#PartLabel,"
                    "QWidget#NameField[outlinedFormControl=\"true\"] {border:1px solid %1;}")
         .arg(orbi::theme::formControlBorder(dark));
     css += QStringLiteral("QToolTip {background:%1;color:%2;border:1px solid %3;border-radius:8px;"
@@ -1578,6 +1641,27 @@ void MainWindow::applyTheme(bool dark){
         .arg(dark ? "#29312f" : "#ffffff", dark ? "#f1f5f3" : "#23312d",
              dark ? "#56615f" : "#d5ded9");
     qApp->setStyleSheet(css);
+    const auto makeBackIcon = [](const QColor& color) {
+        QPixmap pixmap(72, 72);
+        pixmap.setDevicePixelRatio(4);
+        pixmap.fill(Qt::transparent);
+        {
+            QPainter painter(&pixmap);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color);
+            painter.drawPolygon(QPolygonF{{3, 9}, {12, 3}, {12, 15}});
+        }
+        return QIcon(pixmap);
+    };
+    const QIcon backIcon = makeBackIcon(QColor(dark ? "#f1f5f3" : "#23312d"));
+    const QIcon hoverIcon = makeBackIcon(QColor(emphasis));
+    m_back->setIcon(backIcon);
+    static_cast<HoverButton*>(m_back)->setHoverIcon(hoverIcon);
+    auto* deviceTitle = static_cast<DeviceTitle*>(m_name);
+    deviceTitle->setBackIcon(backIcon);
+    deviceTitle->setHoverIcon(hoverIcon);
+    deviceTitle->setBackEnabled(m_page >= 1 && m_page <= 4);
     m_photo->setDark(dark);
     m_gl->setDark(dark);
 }

@@ -66,7 +66,7 @@ void connectUpdateCheck(QPushButton* button)
                                         .arg(repository)));
         request.setRawHeader("Accept", "application/vnd.github+json");
         request.setRawHeader("User-Agent", "OrbiStudio");
-        request.setTransferTimeout(10000);
+        request.setTransferTimeout(15000);
         auto* reply = network->get(request);
         QObject::connect(reply, &QNetworkReply::finished, button, [button, reply] {
             reply->deleteLater();
@@ -76,8 +76,19 @@ void connectUpdateCheck(QPushButton* button)
             if (status == 404) {
                 StudioDialog::information(button, "检查更新", "GitHub 暂无正式发布。");
             } else if (reply->error() != QNetworkReply::NoError) {
-                StudioDialog::warning(button, "检查更新",
-                    QStringLiteral("无法检查更新。\n%1").arg(reply->errorString()));
+                const auto error = reply->error();
+                const bool timedOut = error == QNetworkReply::TimeoutError ||
+                                      error == QNetworkReply::OperationCanceledError ||
+                                      error == QNetworkReply::ProxyTimeoutError;
+                const QString message = timedOut
+                    ? QStringLiteral("连接 GitHub 更新服务超时。是否在浏览器中打开发布页？")
+                    : QStringLiteral("无法连接 GitHub 更新服务。是否在浏览器中打开发布页？");
+                const auto choice = StudioDialog::question(button, "检查更新", message);
+                if (choice == QMessageBox::Yes &&
+                    !QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/%1/releases")
+                                                       .arg(repository)))) {
+                    StudioDialog::warning(button, "检查更新", "无法打开浏览器。");
+                }
             } else {
                 showRelease(button, QJsonDocument::fromJson(reply->readAll()).object());
             }

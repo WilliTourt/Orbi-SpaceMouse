@@ -38,7 +38,32 @@ protected:
         const qreal deviceY = device.map(QPointF(0, ruleY)).y();
         const qreal alignedY = ruleY + (qRound(deviceY) - deviceY) / scale;
         const qreal thickness = qMax(1, qRound(1.5 * scale)) / scale;
-        painter.fillRect(QRectF(ruleLeft, alignedY, qMax(0, firstSlash - ruleLeft - 6), thickness), rule);
+        const int ruleWidth = qMax(0, firstSlash - ruleLeft - 6);
+        const qreal bottom = alignedY + thickness;
+        const qreal titleThickness = qRound(3 * scale) / scale;
+        const qreal titleTop = bottom - titleThickness;
+        const qreal bevel = alignedY - titleTop;
+        const int ruleEnd = ruleLeft + ruleWidth;
+        const int titleEnd = ruleLeft + qMin(ruleWidth, painter.fontMetrics().horizontalAdvance(text()));
+        constexpr int tickCount = 2;
+        constexpr int tickWidth = 1;
+        constexpr int tickSpacing = 2;
+        const int thickStart = ruleLeft + tickCount * tickSpacing;
+        if (titleEnd > thickStart) {
+            for (int x = ruleLeft; x < thickStart; x += tickSpacing)
+                painter.fillRect(QRectF(x, titleTop, tickWidth, titleThickness), rule);
+            const qreal bevelStart = qMin(qreal(titleEnd), ruleEnd - bevel);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(rule);
+            painter.drawPolygon(QPolygonF{
+                {qreal(thickStart), titleTop}, {bevelStart, titleTop},
+                {bevelStart + bevel, alignedY}, {qreal(ruleEnd), alignedY},
+                {qreal(ruleEnd), bottom}, {qreal(thickStart), bottom}
+            });
+        } else {
+            painter.fillRect(QRectF(ruleLeft, alignedY, ruleWidth, thickness), rule);
+        }
 
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(rule, 1.2, Qt::SolidLine, Qt::FlatCap));

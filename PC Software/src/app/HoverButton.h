@@ -21,6 +21,7 @@ public:
         fade.setEasingCurve(QEasingCurve::InOutSine);
         connect(&fade,&QVariantAnimation::valueChanged,this,[this]{update();});
     }
+    void setHoverIcon(const QIcon& icon) { hoverIcon = icon; update(); }
     void setIconCentered(bool centered) { centerIcon = centered; update(); }
 protected:
     void enterEvent(QEnterEvent* e) override { QPushButton::enterEvent(e);animate(true); }
@@ -35,10 +36,11 @@ protected:
         p.translate(width()*.5,height()*.5);
         p.scale(1.-.025*inset,1.-.045*inset);
         p.translate(-width()*.5,-height()*.5);
-        const QIcon buttonIcon = opt.icon;
-        if (centerIcon)
-            opt.icon = QIcon();
+        const QIcon normalIcon = opt.icon;
         auto drawButton = [&] {
+            const QIcon buttonIcon = opt.state.testFlag(QStyle::State_MouseOver)
+                && !normalIcon.isNull() && !hoverIcon.isNull() ? hoverIcon : normalIcon;
+            opt.icon = centerIcon ? QIcon{} : buttonIcon;
             style()->drawControl(QStyle::CE_PushButton, &opt, &p, this);
             if (centerIcon && !buttonIcon.isNull()) {
                 QRect iconRect(QPoint(), opt.iconSize);
@@ -62,6 +64,7 @@ private:
         fade.setDirection(hover?QAbstractAnimation::Forward:QAbstractAnimation::Backward);
         if(fade.state()!=QAbstractAnimation::Running)fade.start();
     }
+    QIcon hoverIcon;
     bool centerIcon = false;
     QVariantAnimation fade,press;
 };

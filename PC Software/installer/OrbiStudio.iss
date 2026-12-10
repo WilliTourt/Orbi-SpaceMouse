@@ -1,12 +1,14 @@
-﻿[Setup]
+[Setup]
 AppId={{5DBB6E13-3F9C-4609-AB47-EF6C6661B35C}
 AppName=Orbi Studio
 AppVersion={#OrbiVersion}
 AppPublisher=Orbi
 AppPublisherURL=https://github.com/WilliTourt/Orbi-SpaceMouse
 DefaultDirName={autopf}\Orbi Studio
-DisableDirPage=yes
-DisableProgramGroupPage=yes
+DisableDirPage=no
+DefaultGroupName=Orbi Studio
+DisableProgramGroupPage=no
+AllowNoIcons=yes
 UninstallDisplayIcon={app}\OrbiStudio.exe
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -43,8 +45,12 @@ Root: HKLM; Subkey: "{#SolidWorksAddin}"; ValueType: string; ValueName: "Descrip
 Root: HKLM; Subkey: "{#SolidWorksAddin}"; ValueType: dword; ValueName: "DesktopAddinType"; ValueData: "2"
 Root: HKLM; Subkey: "{#SolidWorksAddin}"; ValueType: dword; ValueName: "3DExperienceAddinType"; ValueData: "2"
 
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
 [Icons]
-Name: "{autoprograms}\Orbi Studio"; Filename: "{app}\OrbiStudio.exe"; WorkingDir: "{app}"
+Name: "{group}\Orbi Studio"; Filename: "{app}\OrbiStudio.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\Orbi Studio"; Filename: "{app}\OrbiStudio.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\OrbiStudio.exe"; Description: "Launch Orbi Studio"; Flags: nowait postinstall skipifsilent
