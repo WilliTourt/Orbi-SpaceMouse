@@ -92,6 +92,8 @@ private:
     QKeySequence m_shortcuts[3][2];
     QProgressBar* m_live=nullptr;
     int m_selected = -1;
+    QWidget* m_previewDisconnect = nullptr;
+    QWidget* m_configDisconnect = nullptr;
     bool m_connected=true;
 
     void connectDevice();

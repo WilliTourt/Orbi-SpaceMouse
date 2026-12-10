@@ -185,7 +185,7 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
                 service=found.Services().GetAt(0);
             }
         }
-        require(bool(service),"未发现 Orbi 配置服务，请确认设备已连接并运行配置固件");
+        require(bool(service),"未发现 Orbi，请确认设备已连接并运行");
         r.id=QString::fromWCharArray(service.DeviceId().c_str());
         require(previousId.isEmpty() || previousId==r.id,"设备已更换，请重新读取设备配置");
         auto chars=gattResult(service.GetCharacteristicsAsync(BluetoothCacheMode::Uncached));

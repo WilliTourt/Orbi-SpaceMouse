@@ -18,6 +18,7 @@ public:
             auto* b=new HoverButton(names[i],this);
             buttons[i]=b;
             b->setFixedSize(40,40);
+            addControlShadow(b, 6, 1.5, 26);
             b->setCheckable(true);
             b->setAutoExclusive(true);
             b->setCursor(Qt::PointingHandCursor);

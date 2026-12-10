@@ -1,5 +1,7 @@
 #include "HoverButton.h"
 #include "MainWindow.h"
+#include <QPainterPath>
+#include <QStackedLayout>
 #include "DeviceConfig.h"
 #include "AxisSelector.h"
 #include <QGridLayout>
@@ -225,6 +227,56 @@ public:
 protected:
     void wheelEvent(QWheelEvent* event) override {event->ignore();}
 };
+
+class DisconnectIcon final : public QWidget {
+public:
+    DisconnectIcon() {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAccessibleName(QStringLiteral("设备未连接"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const qreal size = qMin(144.0, qMin(width(), height()) * 0.36);
+        painter.translate(QRectF(rect()).center());
+        painter.scale(size / 64, size / 64);
+        painter.translate(-32, -32);
+        const bool dark = qApp->property("darkTheme").toBool();
+        painter.setPen(QPen(QColor(dark ? "#ffb3b8" : "#d77d85"), 3.6,
+                            Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setOpacity(0.65);
+        painter.translate(32, 32);
+        painter.rotate(-45);
+
+        QPainterPath link;
+        link.moveTo(-11, -8);
+        link.lineTo(-21, -8);
+        link.cubicTo(-32, -8, -32, 8, -21, 8);
+        link.lineTo(-11, 8);
+        painter.drawPath(link);
+        painter.rotate(180);
+        painter.drawPath(link);
+
+        painter.drawLine(QPointF(0, -10), QPointF(0, -20));
+        painter.drawLine(QPointF(0, 10), QPointF(0, 20));
+    }
+};
+
+QWidget* withDisconnectIcon(QWidget* content, QWidget*& icon, bool connected)
+{
+    auto* surface = new QWidget;
+    auto* layers = new QStackedLayout(surface);
+    layers->setStackingMode(QStackedLayout::StackAll);
+    layers->setContentsMargins(0, 0, 0, 0);
+    layers->addWidget(content);
+    icon = new DisconnectIcon;
+    layers->addWidget(icon);
+    layers->setCurrentWidget(icon);
+    icon->setVisible(!connected);
+    return surface;
+}
 
 class DeviceViews final : public QStackedWidget {
     FrameFade overlay{this};
@@ -467,6 +519,7 @@ MainWindow::MainWindow(QWidget* parent)
     auto* badge=new QWidget;
     badge->setAttribute(Qt::WA_Hover);
     badge->setObjectName("StatusBadge");
+    addControlShadow(badge);
     auto* status=new QHBoxLayout(badge);
     status->setContentsMargins(12,6,12,6);
     status->setSpacing(7);
@@ -780,6 +833,9 @@ void MainWindow::setLinkStatus(bool connected, const QString& text)
 {
     if(m_connected!=connected){
         m_connected=connected;
+        m_previewDisconnect->setVisible(!connected);
+        if (m_configDisconnect)
+            m_configDisconnect->setVisible(!connected);
         m_photo->setConnected(connected);
         m_gl->setEnabled(connected);
         m_gl->update();
@@ -1178,7 +1234,7 @@ QWidget* MainWindow::buildContent()
         m_modelAxes->setVisible(m_page==1 && m_use3D && m_gl->axisViewReady());
     });
     m_modelAxes->selected=m_selector->selected;
-    center->addWidget(m_views);
+    center->addWidget(withDisconnectIcon(m_views, m_previewDisconnect, m_connected));
     row->addLayout(center,1);
 
     auto* panel = new QWidget;
@@ -1541,7 +1597,7 @@ void MainWindow::goTo(int index){
         auto* sheet=makeManagementSheet(m_manage);
         auto* column=new QVBoxLayout(sheet);
         column->setContentsMargins(0,0,0,0);
-        column->addWidget(configPage(false),1);
+        column->addWidget(withDisconnectIcon(configPage(false), m_configDisconnect, m_connected), 1);
         static_cast<QGridLayout*>(centralWidget()->layout())->addWidget(m_manage,0,1,3,1);
     }
     if(index==4 && !m_light){
@@ -1627,9 +1683,9 @@ void MainWindow::applyTheme(bool dark){
     QColor wash=glow;
     wash.setAlpha(0);
     css+=QString("QLabel#WindowWordmark {font-size:13px;font-weight:500;color:%4;}"
-                 "QPushButton#NavBtn {text-align:left;background:transparent;border:0;border-left:3px solid transparent;padding:12px 16px;font-size:16px;font-weight:500;}"
+                 "QPushButton#NavBtn {text-align:left;background:transparent;border:0;border-left:3px solid transparent;padding:12px 16px;font-size:16px;font-weight:700;}"
                  "QPushButton#NavBtn:hover,QPushButton#NavBtn:checked {color:%1;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %2,stop:0.88 %3,stop:1 %3);}"
-                 "QPushButton#NavBtn:checked {border-left:3px solid %1;}")
+                 "QPushButton#NavBtn:checked {border-left:3px solid %1;font-weight:700;}")
              .arg(emphasis,glow.name(QColor::HexArgb),wash.name(QColor::HexArgb),dark?"#ffffff":"#000000");
     css += QString("QAbstractSpinBox[outlinedFormControl=\"true\"],"
                    "QComboBox[outlinedFormControl=\"true\"],"

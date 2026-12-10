@@ -92,7 +92,7 @@ QPushButton#NavBtn {
     background: transparent;
     color: #8a8a92;
     font-size: 15px;
-    font-weight: 500;
+    font-weight: 700;
 }
 QPushButton#NavBtn:hover {
     background: #f0f0f4;
@@ -211,6 +211,7 @@ inline QString colors(bool dark,int corners=2)
     if (dark) css += QStringLiteral(R"QSS(
         QWidget { color:#e9e9ef; }
         QMainWindow,#Root,#Sidebar,#Content,#TopBar { background:#26282d; }
+        QWidget#WindowDragArea { background:#1e2024; }
         #Card,#Inspector,#StatusBadge { background:#303239; border-color:#45474f; }
         #DeviceName,#InspectorTitle,#PageTitle,#MetricValue { color:#f4f4f7; }
         #CardTitle,#PageSub,#Dim,#Faint,#DeviceSub { color:#c2c3ce; }

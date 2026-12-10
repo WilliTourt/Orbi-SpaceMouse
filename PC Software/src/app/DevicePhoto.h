@@ -22,6 +22,7 @@ public:
             b->setCheckable(true);
             b->setCursor(Qt::PointingHandCursor);
             b->setObjectName("PartLabel");
+            addControlShadow(b);
             connect(b,&QPushButton::clicked,this,[this,i]{selected(i);});
         }
     }

@@ -279,6 +279,7 @@ GlView::GlView(QWidget* parent)
     for(int i=0;i<4;++i){
         auto* b=new HoverButton(this);
         b->setObjectName("PartLabel");b->setCheckable(true);b->setCursor(Qt::PointingHandCursor);
+        addControlShadow(b);
         m_labels[i]=b;
         connect(b,&QPushButton::clicked,this,[this,i]{emit partClicked(i);});
     }

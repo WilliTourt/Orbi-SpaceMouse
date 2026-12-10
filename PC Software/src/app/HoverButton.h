@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ControlShadow.h"
 #include <QPushButton>
 #include <QStyleOptionButton>
 #include <QPainter>
