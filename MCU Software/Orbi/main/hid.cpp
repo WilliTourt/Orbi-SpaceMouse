@@ -46,6 +46,10 @@ extern "C" void HID_onGapEncrypted(uint16_t conn_handle) {
     HID::onGapEncrypted(conn_handle);
 }
 
+extern "C" void HID_onEncryptionFailed(void) {
+    HID::onEncryptionFailed();
+}
+
 
 
 HID *HID::_inst = nullptr;
@@ -179,6 +183,12 @@ void HID::clearAllBonds() {
     disconnect();
 }
 
+void HID::onEncryptionFailed() {
+    if (_inst == nullptr) return;
+    ble_store_util_delete_peer(&_inst->_last_peer);
+    ESP_LOGW(TAG, "encryption failed, dropped the old bond");
+}
+
 void HID::_deleteOtherBonds(const ble_addr_t *bond_to_keep) const {
     ble_addr_t peers[8];
     int count = 0;
@@ -213,6 +223,7 @@ bool HID::onGapConnect(uint16_t conn_handle) {
 
     struct ble_gap_conn_desc desc;
     if (ble_gap_conn_find(conn_handle, &desc) == 0) {
+        _inst->_last_peer = desc.peer_id_addr;
         ESP_LOGI(TAG, "link from %02x:%02x:%02x:%02x:%02x:%02x (id %d)",
                  desc.peer_id_addr.val[5], desc.peer_id_addr.val[4], desc.peer_id_addr.val[3],
                  desc.peer_id_addr.val[2], desc.peer_id_addr.val[1], desc.peer_id_addr.val[0],
@@ -223,10 +234,14 @@ bool HID::onGapConnect(uint16_t conn_handle) {
 
     if (ble_gap_conn_find(conn_handle, &desc) != 0) return true;
 
-    // A host that still has keys here may be the one that just deleted the
-    // pairing on its side, so it is allowed to re pair
-    if (_inst->_peerIsBonded(&desc.peer_id_addr)) {
-        ESP_LOGI(TAG, "pairing window: bonded peer connects, letting it re-pair");
+    // a host that was bonded when the window opened must not take it, the user
+    // opened the window to pair something else. The bond is only blocked for the
+    // window, so aborting the window leaves the old host working.
+    for (uint8_t i = 0; i < _inst->_window_blocked_count; i++) {
+        if (memcmp(&_inst->_window_blocked[i], &desc.peer_id_addr, sizeof(ble_addr_t)) == 0) {
+            ESP_LOGI(TAG, "pairing window: refusing the bonded peer");
+            return false;
+        }
     }
 
     return true;
@@ -332,6 +347,13 @@ void HID::beginPairing() {
     _pairing_window = true;
     _adv_suppressed = false;
 
+    // remember who must stay out for the duration of the window
+    _window_blocked_count = 0;
+    int blocked = 0;
+    if (ble_store_util_bonded_peers(_window_blocked, &blocked, 4) == 0 && blocked > 0) {
+        _window_blocked_count = (uint8_t)blocked;
+    }
+
     // the old bond is kept, if nobody pairs during this window, the
     // previous host should still works. A host that lost its keys is handled in the
     // connect gate, where it is allowed to pair again.
@@ -352,6 +374,7 @@ void HID::beginPairing() {
 void HID::endPairing() {
     ESP_LOGI(TAG, "pairing window closed");
     _pairing_window = false;
+    _window_blocked_count = 0;
 }
 
 

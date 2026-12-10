@@ -751,6 +751,7 @@ extern void HID_onSubscribed(int which, int enabled); // which: 0 = input report
 extern int  HID_onGapConnect(uint16_t conn_handle);    // 0 = refuse the link
 extern void HID_onGapDisconnect(void);
 extern void HID_onGapEncrypted(uint16_t conn_handle);
+extern void HID_onEncryptionFailed(void);
 static struct ble_hs_adv_fields fields;
 
 esp_err_t esp_hid_ble_gap_adv_init(uint16_t appearance, const char *device_name)
@@ -912,6 +913,7 @@ nimble_hid_gap_event(struct ble_gap_event *event, void *arg)
             // ClearBonds. so drop it with a failure, which tells the host to forget the pairing
             ESP_LOGW(TAG, "encryption failed (status %d), dropping the link",
                      event->enc_change.status);
+            HID_onEncryptionFailed();
             ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
         }
         return 0;

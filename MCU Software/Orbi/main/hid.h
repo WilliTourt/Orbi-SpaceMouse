@@ -156,6 +156,7 @@ class HID {
         static bool onGapConnect(uint16_t conn_handle);     // false = refuse the link
         static void onGapDisconnect();
         static void onGapEncrypted(uint16_t conn_handle);
+        static void onEncryptionFailed(); // the host kept a key we no longer have, so forget the old bond
 
     private:
         static HID* _inst;
@@ -208,10 +209,13 @@ class HID {
         uint8_t _link_attempt     = 0;     // 0 = 7.5 ms, 1 = 11.25 ms, 2 = give up
         uint32_t _link_attempt_ms = 0;
 
-        bool     _pairing_window = false;  // set by beginPairing()
-        bool     _refused_peer   = false;  // the last connection was kicked out
+        bool       _pairing_window = false;   // set by beginPairing()
+        bool       _refused_peer   = false;   // the last connection was kicked out
+        ble_addr_t _last_peer = {};           // the peer of the current link
+        ble_addr_t _window_blocked[4] = {};   // when PC app request a pairing window, we block themselves
+        uint8_t    _window_blocked_count = 0; // for now we have just one max count
         esp_timer_handle_t _adv_timer = nullptr; // quiet gap before advertising again
-        // set by clearAllBonds: the host still has stale keys and would retry
+        // set by clearAllBonds: the host still has old keys and would retry
         // forever, so disable adv until the user opens a pairing window
         bool _adv_suppressed = false;
         uint16_t _conn_handle    = 0xFFFF; // BLE_HS_CONN_HANDLE_NONE
