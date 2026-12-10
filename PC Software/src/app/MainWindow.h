@@ -19,6 +19,7 @@
 class QStackedWidget;
 class QPushButton;
 class QLabel;
+class BatteryIndicator;
 class QPixmap;
 class QSlider;
 class QCheckBox;
@@ -85,7 +86,7 @@ private:
     QPushButton *m_back=nullptr, *m_gear=nullptr, *m_apply=nullptr;
     QLabel *m_name=nullptr;
     AxisSelector *m_selector=nullptr,*m_modelAxes=nullptr;
-    QLabel* m_batteryIcon=nullptr;
+    BatteryIndicator* m_batteryIcon=nullptr;
     QLineEdit* m_search=nullptr;
     ShortcutRecorder* m_recorder=nullptr;
     QKeySequence m_shortcuts[3][2];

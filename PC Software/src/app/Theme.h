@@ -23,6 +23,8 @@ inline constexpr const char* kWarn      = "#f0a020";
 inline constexpr const char* kErr       = "#e5484d";
 
 inline constexpr int formControlHeight = 38;
+inline constexpr int footerControlHeight = 40;
+inline constexpr int footerBottomMargin = 16;
 
 inline const char* formControlBorder(bool dark)
 {
@@ -319,6 +321,14 @@ inline QString colors(bool dark,int corners=2)
         QRadioButton#SegmentedOption {spacing:0;}
         QRadioButton#SegmentedOption:focus {color:%2;}
     )QSS").arg(radius).arg("#126c69");
+    css += QStringLiteral(R"QSS(
+        QLabel#DeviceStatusIcon {border-radius:10px;background:#677472;}
+        QLabel#DeviceStatusIcon[deviceStatus="unknown"] {background:#7b8583;}
+        QLabel#DeviceStatusIcon[deviceStatus="pending"] {background:#4c6782;}
+        QLabel#DeviceStatusIcon[deviceStatus="active"] {background:#126c69;}
+        QLabel#DeviceStatusIcon[deviceStatus="warning"] {background:#8b561f;}
+        QLabel#DeviceStatusIcon[deviceStatus="error"] {background:#a2404c;}
+    )QSS");
     return css;
 }
 

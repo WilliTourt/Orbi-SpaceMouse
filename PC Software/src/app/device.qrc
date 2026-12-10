@@ -24,8 +24,11 @@
 <file>art/internal.json</file>
 <file>art/internal.meshz</file>
 <file>art/settings.svg</file>
-<file>art/battery.svg</file>
-<file>art/charging.svg</file>
+<file>art/orbi.ico</file>
+<file>art/dialog-info.svg</file>
+<file>art/dialog-warning.svg</file>
+<file>art/dialog-question.svg</file>
+<file>art/dialog-color.svg</file>
 <file>art/cube.svg</file>
 <file>art/photo.svg</file>
 <file>art/check.svg</file>

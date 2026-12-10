@@ -1,6 +1,5 @@
 #include <QApplication>
 #include <QTime>
-#include <QCoreApplication>
 #include <QRegularExpression>
 #include <atomic>
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
@@ -18,7 +17,21 @@
 #include "ConfigComboBox.h"
 #include "SegmentedChoice.h"
 #include "ColorEditor.h"
-#include <QMessageBox>
+#include "StudioDialog.h"
+#include <QStyle>
+
+namespace {
+void setDeviceStatus(QLabel* badge, const QString& text, const char* state)
+{
+    badge->setToolTip(text);
+    badge->setAccessibleName(text);
+    badge->setProperty("deviceStatus", state);
+    badge->style()->unpolish(badge);
+    badge->style()->polish(badge);
+    badge->update();
+}
+}
+
 #include <QScrollArea>
 #include <QTimer>
 #include <bit>
@@ -433,7 +446,6 @@ public:
     serial->setObjectName("SerialNumber");
     serial->setTextInteractionFlags(Qt::TextSelectableByMouse);
     about->addRow("序列号",serial);
-    about->addRow("软件版本",new QLabel(QCoreApplication::applicationVersion()));
     auto* form=page("摇杆");
     auto numeric=[&](QString label,int offset,int size,int lo,int hi,QString unit,int step=1){
         auto* spin=new ConfigSpinBox<QSpinBox>;
@@ -529,10 +541,19 @@ public:
     decimal("旋转满量程",12,.05,.5,4," rad");
     flags("反向轴",16,{"X","Y","Z","Rx","Ry","Rz"});
     if(resetControls){
-        auto* local=new QFormLayout;
-        local->setContentsMargins(SectionHeading::ruleLeft,0,0,0);
-        local->addRow("应用配置",resetControls);
-        column->addLayout(local);
+        auto* local = new QHBoxLayout;
+        local->setContentsMargins(SectionHeading::ruleLeft, 0, SectionHeading::ruleRight, 0);
+        local->setSpacing(30);
+        local->addWidget(new QLabel("应用配置"));
+        local->addWidget(resetControls, 1);
+        auto* joystickSection = form->parentWidget();
+        const int sectionIndex = column->indexOf(joystickSection);
+        column->removeWidget(joystickSection);
+        auto* joystickRows = new QVBoxLayout;
+        joystickRows->setSpacing(form->verticalSpacing());
+        joystickRows->addWidget(joystickSection);
+        joystickRows->addLayout(local);
+        column->insertLayout(sectionIndex, joystickRows);
     }
     form=page("灯光");
     flags("灯环",17,{"启用"});
@@ -583,6 +604,9 @@ public:
         badge->setObjectName("DeviceStatusIcon");
         badge->setFixedSize(34,34);
         badge->setAlignment(Qt::AlignCenter);
+        badge->setProperty("deviceStatus", "unknown");
+        badge->setToolTip("等待读取");
+        badge->setAccessibleName("等待读取");
         badge->setPixmap(QIcon(":/art/status-"+symbols[i]+".svg").pixmap(QSize(22,22),devicePixelRatioF()));
         auto* item = new QHBoxLayout;
         item->setContentsMargins(0, 0, 0, 0);
@@ -624,12 +648,14 @@ public:
     grid->addWidget(signalCaption,1,2);
     grid->addWidget(signal,1,3);
     grid->setColumnStretch(1,1);grid->setColumnStretch(3,1);
-    form->addRow(grid);
     auto* zeroTitle=new QLabel("六轴零点");
     zeroTitle->setObjectName("StatusCaption");
-    form->addRow(zeroTitle);
+    auto* zeroBlock = new QVBoxLayout;
+    zeroBlock->setContentsMargins(0, 0, 0, 0);
+    zeroBlock->setSpacing(8);
+    zeroBlock->addWidget(zeroTitle);
     auto* offsets = new QGridLayout;
-    offsets->setContentsMargins(SectionHeading::ruleLeft, 6, SectionHeading::ruleRight, 0);
+    offsets->setContentsMargins(0, 0, 0, 0);
     offsets->setHorizontalSpacing(14);
     offsets->setVerticalSpacing(8);
     offsets->setColumnMinimumWidth(0, 112);
@@ -651,7 +677,9 @@ public:
             zeroValues.append(value);
         }
     }
-    form->addRow(offsets);
+    zeroBlock->addLayout(offsets);
+    grid->addLayout(zeroBlock, grid->rowCount(), 0, 1, grid->columnCount());
+    form->addRow(grid);
     auto* pairingNotice=new QLabel;
     pairingNotice->setWordWrap(true);
     column->insertWidget(column->indexOf(statusSection),pairingNotice);
@@ -690,15 +718,18 @@ public:
     auto* bottom=new QHBoxLayout;
     auto* refresh=new HoverButton("读取设备配置");
     auto* save=new HoverButton("应用到设备");
-    bottom->setContentsMargins(0,6,12,lighting?8:22);
+    // The lighting page already sits inside the inspector's footer margin.
+    bottom->setContentsMargins(0,6,12,lighting?0:orbi::theme::footerBottomMargin);
+    refresh->setFixedHeight(orbi::theme::footerControlHeight);
+    save->setFixedHeight(orbi::theme::footerControlHeight);
     if(lighting){
         bottom->addStretch();
     } else {
         message->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
         bottom->addWidget(message,1);
     }
-    bottom->addWidget(refresh);
-    bottom->addWidget(save);
+    bottom->addWidget(refresh, 0, Qt::AlignBottom);
+    bottom->addWidget(save, 0, Qt::AlignBottom);
     layout->addLayout(bottom);
 
     auto run=[=,this](Edits edits,QByteArray cmd){
@@ -716,19 +747,16 @@ public:
         const int bits=quint8(s[6]);
         const QStringList active={"USB 已插入","正在充电","链路已加密","标定有效","配对窗口已开启","HID 已订阅"};
         const QStringList inactive={"USB 未插入","未充电","链路未加密","尚未标定","当前未收到配对广播","HID 未订阅"};
-        auto badge=[&](int i,const QString& text,const char* color){
-            icons[i]->setToolTip(text);icons[i]->setAccessibleName(text);
-            const bool active=qstrcmp(color,"#16736b")==0;
-            icons[i]->setObjectName(active?"ActiveDeviceStatus":QString{});
-            icons[i]->setStyleSheet(active?QString{}:QString("background:%1;color:white;border-radius:10px;").arg(color));
+        auto badge=[&](int i,const QString& text,const char* state){
+            setDeviceStatus(icons[i], text, state);
         };
         const int state=quint8(s[3]),light=quint8(s[4]);
-        badge(0,"设备 · "+states.value(state,"未知"),state==6?"#a73f47":state==4?"#16736b":"#597289");
+        badge(0,"设备 · "+states.value(state,"未知"),state==6?"error":state==4?"active":state<=5?"pending":"unknown");
         for(int i=0;i<6;++i){
             bool on=bits&(1<<i);
-            badge(i+1,on?active[i]:inactive[i],on?"#16736b":"#687570");
+            badge(i+1,on?active[i]:inactive[i],on?"active":"inactive");
         }
-        badge(7,"指示灯 · "+led.value(light,"未知"),light==7?"#a73f47":light==5?"#96601c":light?"#16736b":"#687570");
+        badge(7,"指示灯 · "+led.value(light,"未知"),light==7?"error":light==5?"warning":light>7?"unknown":light?"active":"inactive");
         const QStringList modes={"常亮单色","单色呼吸","单色呼吸波","静态彩虹","旋转彩虹","单色跟随倾斜","彩虹跟随倾斜"};
         QStringList magnets;
         for(int i=0;i<3;++i)magnets<<QString::number(real(r.config.mid(82+i*4,4)),'f',1);
@@ -763,7 +791,8 @@ public:
             id.clear();save->setEnabled(false);
             for(auto* value:values)value->setText("—");
             for(auto* value:zeroValues)value->setText("—");
-            for(auto* icon:icons){icon->setStyleSheet("background:#e4e8e6;color:#687570;border-radius:10px;");icon->setToolTip("等待读取");}
+            for (auto* icon : icons)
+                setDeviceStatus(icon, "等待读取", "unknown");
             for(auto* group:deviceSections)group->setEnabled(false);
             message->setText("等待同步设备配置");return;
         }
@@ -839,7 +868,7 @@ public:
     }
     auto dirty=[this]{return std::any_of(fields.begin(),fields.end(),[](const Field& f){return f.value()!=f.displayed;});};
     QObject::connect(refresh,&QPushButton::clicked,this,[=,this]{
-        if(save->isEnabled() && dirty() && QMessageBox::question(this,"读取设备配置","放弃尚未写入的修改？")!=QMessageBox::Yes)return;
+        if(save->isEnabled() && dirty() && StudioDialog::question(this,"读取设备配置","放弃尚未写入的修改？")!=QMessageBox::Yes)return;
         retryEntryRead=false;preserveDraft=false;id.clear();run({},{});
     });
     QObject::connect(save,&QPushButton::clicked,this,[=,this]{
@@ -854,7 +883,7 @@ public:
         if(dirty()){message->setText("请先写入修改，或读取设备配置以放弃修改。");return;}
         const int opcode=commands[i]->property("opcode").toInt();
         if(opcode==2 || opcode==6 || opcode==7){
-            if(QMessageBox::question(this,labels.value(opcode),"确认"+labels.value(opcode)+"？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            if(StudioDialog::question(this,labels.value(opcode),"确认"+labels.value(opcode)+"？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         }
         QByteArray cmd(1,char(opcode));
         if(opcode==5){

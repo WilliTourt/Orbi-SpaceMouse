@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img">
+  <title>Orbi Studio - Orbit v7</title>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#252C53"/>
+  <path d="M19 91 C9 88 17 77 35 66 C52 55 85 45 103 45 C114 45 119 48 116 54"
+        fill="none" stroke="#A7F4E2" stroke-width="6" stroke-linecap="round"/>
+  <path d="M32 45 A32 14 0 0 1 96 45
+           C96 54 96 64 101 72 C108 84 88 94 64 94 C42 94 21 84 27 73
+           C32 64 32 54 32 45 Z" fill="#D3DCF5"/>
+  <path d="M32 45 C35 55 48 61.5 64 61.5 C80 61.5 93 55 96 45
+           A32 14 0 0 1 32 45 Z" fill="#B3BFE3"/>
+  <ellipse cx="64" cy="45" rx="32" ry="14" fill="#F5F7FF"/>
+  <path d="M64 62 C62.5 67 62.5 79 62.8 90 H65.2 C65.5 79 65.5 67 64 62 Z"
+        fill="#A5B0D9"/>
+  <path d="M19 91 C31 97 64 89 88 78 C99 73 109 67 113 61"
+        fill="none" stroke="#252C53" stroke-width="11" stroke-linecap="round"/>
+  <path d="M19 91 C31 97 64 89 88 78 C99 73 109 67 113 61"
+        fill="none" stroke="#A7F4E2" stroke-width="6" stroke-linecap="round"/>
+</svg>

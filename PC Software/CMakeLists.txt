@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 1.1.0 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,12 +12,11 @@ if(NOT DEFINED QT_ROOT)
 endif()
 list(PREPEND CMAKE_PREFIX_PATH "${QT_ROOT}")
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Concurrent Network)
 qt_standard_project_setup()
 
 # ============================================================
 #  OrbiCore —— 纯 C++/Win32，零 Qt 依赖
-#  插件和主程序共用；现在还是空的，先把骨架占住
 # ============================================================
 add_library(OrbiCore STATIC
     src/core/core_placeholder.cpp
@@ -46,8 +45,11 @@ endif()
 # ============================================================
 qt_add_executable(OrbiStudio WIN32
     src/app/device.qrc
+    src/app/OrbiStudio.rc
+    src/app/StudioDialog.cpp
     src/app/main.cpp
     src/app/DeviceConfig.cpp
+    src/app/UpdateCheck.cpp
     src/app/MainWindow.cpp
     src/app/MainWindow.h
     src/app/GlView.cpp
@@ -69,8 +71,9 @@ set_property(SOURCE src/app/MainWindow.cpp src/app/GlView.cpp src/app/DeviceConf
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/HoverButton.h")
 set_property(SOURCE src/app/DeviceConfig.cpp APPEND PROPERTY
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/ColorEditor.h")
-target_link_libraries(OrbiStudio PRIVATE dwmapi windowsapp Qt6::Concurrent Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets OrbiCore)
+target_link_libraries(OrbiStudio PRIVATE dwmapi windowsapp Qt6::Concurrent Qt6::Network Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets OrbiCore)
 target_compile_options(OrbiStudio PRIVATE /utf-8)
+set_property(SOURCE src/app/OrbiStudio.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/art/orbi.ico")
 target_compile_definitions(OrbiStudio PRIVATE ORBI_VERSION="${PROJECT_VERSION}")
 
 # ---- 部署 Qt 运行时 ----
@@ -226,3 +229,8 @@ target_compile_definitions(OrbiRpcBridge PRIVATE
 )
 target_link_libraries(OrbiRpcBridge PRIVATE Rpcrt4 user32)
 target_compile_options(OrbiRpcBridge PRIVATE /utf-8 /W3)
+
+# Stage the Windows desktop distribution for the installer.
+install(TARGETS OrbiStudio OrbiRpcBridge OrbiSolidWorks OrbiTdxShim RUNTIME DESTINATION .)
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+include(InstallRequiredSystemLibraries)

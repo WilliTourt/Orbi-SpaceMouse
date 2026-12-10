@@ -12,7 +12,8 @@
 #include <QKeyEvent>
 #include "ConfigComboBox.h"
 #include "SegmentedChoice.h"
-#include <QMessageBox>
+#include "StudioDialog.h"
+#include "BatteryIndicator.h"
 #include <QShortcut>
 #include <QtEndian>
 #include <QColor>
@@ -21,6 +22,7 @@
 #include "ProfileStore.h"
 #include "Theme.h"
 #include "SectionHeading.h"
+#include "UpdateCheck.h"
 #include "ColorEditor.h"
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -406,7 +408,7 @@ MainWindow::MainWindow(QWidget* parent)
     grid->setRowStretch(1,1);
     m_footer=new QWidget;
     auto* foot=new QHBoxLayout(m_footer);
-    foot->setContentsMargins(28,10,24,16);
+    foot->setContentsMargins(28,10,24,orbi::theme::footerBottomMargin);
     auto* badge=new QWidget;
     badge->setAttribute(Qt::WA_Hover);
     badge->setObjectName("StatusBadge");
@@ -418,11 +420,10 @@ MainWindow::MainWindow(QWidget* parent)
     m_battText->setObjectName("BatteryText");
     m_linkLabel->setObjectName("LinkStatus");
     status->addWidget(m_battText);
-    m_batteryIcon=new QLabel;
-    m_batteryIcon->setPixmap(QIcon(":/art/battery.svg").pixmap(QSize(28,18),devicePixelRatioF()));
+    m_batteryIcon=new BatteryIndicator;
     status->addWidget(m_batteryIcon);
     status->addWidget(m_linkLabel);
-    foot->addWidget(badge);
+    foot->addWidget(badge, 0, Qt::AlignBottom);
     foot->addStretch();
     auto* gear = new HoverButton;
     gear->setIconCentered(true);
@@ -430,15 +431,15 @@ MainWindow::MainWindow(QWidget* parent)
     m_gear->setIcon(QIcon(":/art/settings.svg"));
     m_gear->setCursor(Qt::PointingHandCursor);
     m_gear->setIconSize(QSize(25,25));
-    m_gear->setFixedSize(40,40);
+    m_gear->setFixedSize(orbi::theme::footerControlHeight, orbi::theme::footerControlHeight);
     // Keep the home-page status row when the gear is hidden or reparented.
-    badge->setMinimumHeight(m_gear->height());
+    badge->setFixedHeight(orbi::theme::footerControlHeight);
     m_gear->setAccessibleName("软件设置");
     m_gear->setToolTip("Orbi Studio 设置");
     m_gear->setObjectName("Gear");
     connect(m_gear,&QPushButton::clicked,this,[this]{m_returnPage=m_page;goTo(6);});
     auto* corner=new QHBoxLayout;
-    corner->setContentsMargins(0,0,32,16);
+    corner->setContentsMargins(0,0,32,orbi::theme::footerBottomMargin);
     corner->addWidget(m_gear);
     grid->addLayout(corner,2,0,1,3,Qt::AlignRight|Qt::AlignBottom);
     grid->addWidget(m_footer,2,0,1,2);
@@ -476,7 +477,7 @@ MainWindow::MainWindow(QWidget* parent)
         readDeviceBattery(this,[this](int percent,bool charging){
             if(!m_hasFrame)return;
             m_battText->setText(percent<0 ? "电量 —" : QString("%1%").arg(percent));
-            m_batteryIcon->setPixmap(QIcon(charging?":/art/charging.svg":":/art/battery.svg").pixmap(QSize(28,18),devicePixelRatioF()));
+            m_batteryIcon->setCharge(percent, charging);
             m_battText->parentWidget()->setToolTip(QString("电量 %1%2\n%3").arg(percent<0?"未知":QString("%1%").arg(percent),charging?" · 充电中":"",m_linkLabel->text()));
             const char* warning=charging?"":percent<0?"#84898a":percent<=10?"#ce4846":percent<=25?"#b86c20":"";
             m_battText->setStyleSheet(*warning?QString("color:%1;").arg(warning):QString{});
@@ -567,6 +568,7 @@ void MainWindow::connectDevice()
                 m_dev.close();
                 m_hasFrame = false;
                 m_battText->setText("电量 —");
+                m_batteryIcon->setCharge(-1, false);
                 m_axis.reset();
                 m_live->setValue(0);
                 m_mapping.processButtons(0);
@@ -915,7 +917,6 @@ QWidget* MainWindow::buildSettings(){
     auto heading=[&](const QString& text){
         box->addWidget(new SectionHeading(text));
     };
-    heading("外观");
     const auto settingLabel = [](const QString& text){
         auto* label = new QLabel(text);
         label->setObjectName("SettingLabel");
@@ -930,6 +931,17 @@ QWidget* MainWindow::buildSettings(){
         box->addLayout(row);
     };
 
+    heading("关于");
+    addSettingRow("软件版本", new QLabel(QCoreApplication::applicationVersion()));
+    auto* updateRow = new QHBoxLayout;
+    updateRow->setContentsMargins(SectionHeading::ruleLeft, 0, 0, 0);
+    auto* checkUpdates = new HoverButton("检查更新");
+    checkUpdates->setObjectName("Command");
+    updateRow->addWidget(checkUpdates);
+    box->addLayout(updateRow);
+    connectUpdateCheck(checkUpdates);
+
+    heading("外观");
     auto* modes = new SegmentedChoice({"浅色模式", "深色模式", "跟随操作系统"});
     modes->setCurrentIndex(savedThemeMode());
     addSettingRow("主题模式", modes);
@@ -982,14 +994,16 @@ QWidget* MainWindow::buildSettings(){
                                  settings.value("view/accent", colors.first())).toString());
             QDialog dialog(this);
             dialog.setWindowTitle("自定义主题色");
-            auto* layout = new QVBoxLayout(&dialog);
+            auto* layout = StudioDialog::layoutFor(dialog);
+            layout->addLayout(StudioDialog::heading("自定义主题色", {}, ":/art/dialog-color.svg"));
             auto* editor = new ColorEditor("颜色");
             editor->setDegrees(true);
             editor->setColor(initial);
             layout->addWidget(editor);
             auto* actions = new QDialogButtonBox;
             actions->addButton("取消", QDialogButtonBox::RejectRole);
-            actions->addButton("应用", QDialogButtonBox::AcceptRole);
+            auto* apply = actions->addButton("应用", QDialogButtonBox::AcceptRole);
+            apply->setObjectName("DialogPrimary");
             layout->addWidget(actions);
             connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
             connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -1118,7 +1132,7 @@ QWidget* MainWindow::buildContent()
     m_panel = new SlidingColumn(panel,Qt::RightEdge);
     m_detailFade=new FrameFade(panel);
     auto* side = new QVBoxLayout(panel);
-    side->setContentsMargins(16,18,16,16);
+    side->setContentsMargins(16,18,16,orbi::theme::footerBottomMargin);
     auto* heading = new QHBoxLayout;
     m_pageTitle = new QLabel;
     m_pageTitle->setObjectName("InspectorTitle");
@@ -1134,8 +1148,10 @@ QWidget* MainWindow::buildContent()
     auto* list = new QVBoxLayout(actions);
     list->setContentsMargins(0,16,0,0);
     list->addWidget(new QLabel("单击时执行"));
+    list->addSpacing(8);
     m_search=new QLineEdit;
     m_search->setObjectName("ActionSearch");
+    m_search->setFixedHeight(orbi::theme::formControlHeight);
     m_search->setClearButtonEnabled(true);
     m_search->setPlaceholderText("搜索动作");
     list->addWidget(m_search);
@@ -1204,6 +1220,7 @@ QWidget* MainWindow::buildContent()
     side->addWidget(m_stack,1);
     m_apply=new HoverButton("应用");
     m_apply->setObjectName("Apply");
+    m_apply->setFixedHeight(orbi::theme::footerControlHeight);
     side->addWidget(m_apply);
     connect(m_apply,&QPushButton::clicked,this,[this]{
         if(m_page==2 || m_page==3){
@@ -1214,14 +1231,14 @@ QWidget* MainWindow::buildContent()
             auto chord=m_recorder->keySequence();
             if(action==7){
                 if(buttonAction(7,chord).type==oc::ActionType::None){
-                    QMessageBox::information(this,"快捷键","请选择字母、数字、F1–F12、方向键或导航键，可搭配修饰键。");
+                    StudioDialog::information(this,"快捷键","请选择字母、数字、F1–F12、方向键或导航键，可搭配修饰键。");
                     return;
                 }
                 store.setValue(path+"/shortcut",chord.toString());
             }
             store.setValue(path,action);
             store.sync();
-            if(store.status()!=QSettings::NoError){QMessageBox::warning(this,"配置","无法保存按键设置");return;}
+            if(store.status()!=QSettings::NoError){StudioDialog::warning(this,"配置","无法保存按键设置");return;}
             m_assign[m_editProfile][key]=action;
             if(action==7)m_shortcuts[m_editProfile][key]=chord;
         }
@@ -1238,7 +1255,7 @@ QWidget* MainWindow::buildFeelPage()
 {
     auto* page = new QWidget;
     auto* h    = new QVBoxLayout(page);
-    h->setContentsMargins(0, 0, 0, 0);
+    h->setContentsMargins(0, 16, 0, 0);
     h->setSpacing(12);
 
     auto* rv=h;
@@ -1330,7 +1347,7 @@ void MainWindow::saveFeel(){
     settings.reversed[m_editAxis]=m_reverseCheck->isChecked();
     if(!ProfileStore::save(settings,m_editProfile)){
         refreshFeelControls();
-        QMessageBox::warning(this,"配置","无法保存轴设置，已恢复上次保存的值。");
+        StudioDialog::warning(this,"配置","无法保存轴设置，已恢复上次保存的值。");
         return;
     }
     m_settings[m_editProfile]=settings;
@@ -1366,19 +1383,19 @@ QWidget* MainWindow::buildAxisReset(){
     target->setProperty("outlinedFormControl", true);
     target->setFixedHeight(orbi::theme::formControlHeight);
     target->addItems({"通用","SolidWorks","Blender"});
-    resetRow->addWidget(target);
     auto* reset=new HoverButton("恢复此配置的六轴参数");
     reset->setObjectName("Mode");
     resetRow->addWidget(reset);
     resetRow->addStretch();
+    resetRow->addWidget(target);
 
     connect(reset,&QPushButton::clicked,this,[this,target]{
         const int i=target->currentIndex();
-        if(QMessageBox::question(this,"恢复轴设置","将「"+target->currentText()+"」的六轴灵敏度、死区、方向、响应曲线和平滑参数恢复为默认值？")!=QMessageBox::Yes)return;
+        if(StudioDialog::question(this,"恢复轴设置","将「"+target->currentText()+"」的六轴灵敏度、死区、方向、响应曲线和平滑参数恢复为默认值？")!=QMessageBox::Yes)return;
         oc::AxisSettings defaults;
         const auto base=oc::profiles::mouseWheel();
         defaults.deadzone=base.deadzone;defaults.curve=base.responseCurve;defaults.smooth=base.smooth;
-        if(!ProfileStore::save(defaults,i)){QMessageBox::warning(this,"配置","无法保存轴设置");return;}
+        if(!ProfileStore::save(defaults,i)){StudioDialog::warning(this,"配置","无法保存轴设置");return;}
         m_settings[i]=defaults;
         if(i==m_activeProfile)activateProfile(i);
     });
@@ -1534,8 +1551,7 @@ void MainWindow::applyTheme(bool dark){
             css.replace(tone,tone=="#126c69"?accent.name():tint.name(),Qt::CaseInsensitive);
         }
     }
-    css+=QString("QLabel#ActiveDeviceStatus {background:%1;color:white;border-radius:10px;}")
-        .arg(accent.name());
+    css += StudioDialog::buttonStyle(dark);
     const QString emphasis=palette.color(QPalette::Highlight).name();
     css+=QString("QLabel#AxisValue {color:%1;font-size:12px;font-weight:500;}"
                  "QLabel#BatteryText {color:%1;font-weight:500;}"

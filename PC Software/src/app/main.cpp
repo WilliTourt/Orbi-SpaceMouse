@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QIcon>
 #include <QTimer>
 #include <QString>
 #include <QPixmap>
@@ -23,6 +24,7 @@ int main(int argc, char** argv)
     QApplication::setOrganizationName(QStringLiteral("Orbi"));
     QApplication::setApplicationVersion(QStringLiteral(ORBI_VERSION));
 
+    app.setWindowIcon(QIcon(":/art/orbi.ico"));
     orbi::theme::apply(app);
     QApplication::styleHints()->setToolTipWakeUpDelay(std::chrono::milliseconds(40));
     const bool shotMode = (argc >= 3 && std::strcmp(argv[1], "--screenshot") == 0);

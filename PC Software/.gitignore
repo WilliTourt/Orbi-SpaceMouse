@@ -27,3 +27,6 @@ ui_*.h
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 改版前的 build 备份（GPT 留的）
+build-before-*/
