@@ -4,15 +4,15 @@
 
 
 // NOTE: keep ORBI_VERSION and FW_XXXXX in sync
-#define ORBI_VERSION "1.0.2"
+#define ORBI_VERSION "1.0.3"
 #define FW_MAJOR 1u
 #define FW_MINOR 0u
-#define FW_PATCH 2u
+#define FW_PATCH 3u
 
 // board rev
 #define HW_REVISION  "Rev1.1"
 
-#define ORBI_DEBUGGING 1   // 0 = normal firmware, 1 = test (see ORBI_TEST in main.cpp)
+#define ORBI_DEBUGGING 0   // 0 = normal firmware, 1 = test (see ORBI_TEST in main.cpp)
 
 
 

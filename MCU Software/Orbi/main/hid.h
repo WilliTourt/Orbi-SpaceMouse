@@ -130,7 +130,7 @@ class HID {
         // drop the current link and advertise, the old bond stays until a new host finishes encryption
         void disconnect();   // drop the current link, used by the watchdog
         void clearAllBonds(); // forget every paired host, the link drops too
-        void beginPairing();
+        void beginPairing(uint32_t window_ms);
         void endPairing();
 
 
@@ -210,6 +210,7 @@ class HID {
         uint32_t _link_attempt_ms = 0;
 
         bool       _pairing_window = false;   // set by beginPairing()
+        uint32_t   _pairing_deadline_ms = 0;  // the window expires on its own
         bool       _refused_peer   = false;   // the last connection was kicked out
         ble_addr_t _last_peer = {};           // the peer of the current link
         ble_addr_t _window_blocked[4] = {};   // when PC app request a pairing window, we block themselves

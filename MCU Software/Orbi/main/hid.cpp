@@ -232,6 +232,12 @@ bool HID::onGapConnect(uint16_t conn_handle) {
 
     if (!_inst->_pairing_window) return true;
 
+    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if ((int32_t)(now_ms - _inst->_pairing_deadline_ms) >= 0) { // end after pairing window
+        _inst->endPairing();
+        return true;
+    }
+
     if (ble_gap_conn_find(conn_handle, &desc) != 0) return true;
 
     // a host that was bonded when the window opened must not take it, the user
@@ -342,10 +348,11 @@ void HID::disconnect() {
     }
 }
 
-void HID::beginPairing() {
+void HID::beginPairing(uint32_t window_ms) {
     ESP_LOGI(TAG, "pairing window open");
     _pairing_window = true;
     _adv_suppressed = false;
+    _pairing_deadline_ms = (uint32_t)(esp_timer_get_time() / 1000) + window_ms;
 
     // remember who must stay out for the duration of the window
     _window_blocked_count = 0;

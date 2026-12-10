@@ -220,7 +220,7 @@ void Sys::openPairingWindow(uint16_t seconds) {
     if (seconds == 0) seconds = 60;
 
     _pairing_deadline_ms = now_ms() + (uint32_t)seconds * 1000;
-    _hid.beginPairing();
+    _hid.beginPairing((uint32_t)seconds * 1000);
     _enterState(State::Pairing);
     SYS_I("pairing window opened for %us", (unsigned)seconds);
 }
@@ -364,7 +364,7 @@ void Sys::sysLoop() {
 
                         case tasks::KeyEvent::Both_Long:
                             SYS_I("received KeyEvent::Both_Long, entering pairing");
-                            _hid.beginPairing();
+                            _hid.beginPairing((uint32_t)_cfg.get().pairing_window_s * 1000);
                             _pairing_deadline_ms = now_ms() + (uint32_t)_cfg.get().pairing_window_s * 1000;
                             _enterState(State::Pairing);
                             break;
