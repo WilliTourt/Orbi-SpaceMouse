@@ -122,6 +122,13 @@ struct Inbox {
     }
 };
 struct Result { QString error,id; QByteArray config,status; };
+constexpr int legacyStatusSize = 16;
+constexpr int batteryStatusEnd = 22;
+
+bool validStatusSize(qsizetype size)
+{
+    return size == legacyStatusSize || size >= batteryStatusEnd;
+}
 struct DeviceDisValues {
     QString serial;
     QString hardwareRevision;
@@ -210,7 +217,7 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
             auto snapshot=gattResult(status.ReadValueAsync(BluetoothCacheMode::Uncached));
             check(snapshot.Status());
             r.status=bytes(snapshot.Value());
-            require(r.status.size()==16,"设备状态长度错误");
+            require(validStatusSize(r.status.size()),"设备状态长度错误");
         };
         readStatusSnapshot();
         auto read=[&]{
@@ -609,6 +616,23 @@ public:
     numeric("加密超时",64,2,500,30000," ms");
     form=page("电源");
     auto* charge=numeric("充电电流",66,2,300,1800," mA",100);
+    auto* battery = new QGridLayout;
+    battery->setHorizontalSpacing(16);
+    battery->setVerticalSpacing(12);
+    const QStringList batteryCaptions = {"实际充电电流", "放电电流", "电池电压"};
+    QList<QLabel*> batteryValues;
+    for (int i = 0; i < batteryCaptions.size(); ++i) {
+        auto* caption = new QLabel(batteryCaptions[i]);
+        caption->setObjectName("StatusCaption");
+        auto* value = new QLabel("—");
+        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        battery->addWidget(caption, i / 2, 2 * (i % 2));
+        battery->addWidget(value, i / 2, 2 * (i % 2) + 1);
+        batteryValues.append(value);
+    }
+    battery->setColumnStretch(1, 1);
+    battery->setColumnStretch(3, 1);
+    form->addRow(battery);
     form=page("状态");
     auto* statusSection=form->parentWidget();
     column->removeWidget(statusSection);
@@ -769,6 +793,12 @@ public:
     };
     auto showStatus=[=](const DeviceSnapshot& r){
         const auto& s=r.status;
+        for (int i = 0; i < batteryValues.size(); ++i) {
+            batteryValues[i]->setText(s.size() >= batteryStatusEnd
+                ? QStringLiteral("%1 %2").arg(qFromLittleEndian<quint16>(s.constData() + legacyStatusSize + 2 * i))
+                                          .arg(i == 2 ? "mV" : "mA")
+                : QStringLiteral("—"));
+        }
         const QStringList states={"启动","自检","标定中","配对中","运行","待机","故障"};
         const QStringList led={"灭","待机","配对","就绪","标定","低电","充电","错误"};
         const int bits=quint8(s[6]);
@@ -823,6 +853,7 @@ public:
             stopSignalScan();signal->setText("—");signal->setToolTip({});
             id.clear();save->setEnabled(false);
             for(auto* value:values)value->setText("—");
+            for (auto* value : batteryValues) value->setText("—");
             for(auto* value:zeroValues)value->setText("—");
             for (auto* icon : icons)
                 setDeviceStatus(icon, "等待读取", "unknown");
@@ -893,7 +924,7 @@ public:
                 signal->setToolTip("Windows 最近报告的信号强度，可能为缓存值");
             }
             const auto& status=sample.bytes;
-            if(status.size()==16){
+            if(validStatusSize(status.size())){
                 showStatus({currentConfig,status,id});
                 if(quint8(status[6])&16){pairingClock->stop();pairingNotice->hide();}
             }
