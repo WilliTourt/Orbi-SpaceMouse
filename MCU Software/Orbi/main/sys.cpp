@@ -419,13 +419,13 @@ void Sys::sysLoop() {
             if (_pwr.update()) {
                 const uint8_t bat_percent = _pwr.getPercent();
                 if (bat_percent != _last_bat_percent) {
-                    SYS_I("bat %u%% (%umV) charging=%d usb=%d",
-                          bat_percent, _pwr.getMillivolts(),
-                          (int)_pwr.isCharging(), (int)_pwr.isUsbIn());
+                    // SYS_I("bat %u%% (%umV) charging=%d usb=%d",
+                    //       bat_percent, _pwr.getMillivolts(),
+                    //       (int)_pwr.isCharging(), (int)_pwr.isUsbIn());
                     _last_bat_percent = bat_percent;
                     xQueueSend(_hid_bat_queue, &bat_percent, 0);
                 }
-                SYS_I("bat %umV %umA/-%umA usb=%d chg=%d done=%d", _pwr.getMillivolts(), _pwr.getMilliampsCharge(), _pwr.getMilliampsDischarge(), _pwr.isUsbIn(), _pwr.isCharging(), _pwr.isChargeDone());
+                // SYS_I("bat %umV %umA/-%umA usb=%d chg=%d done=%d", _pwr.getMillivolts(), _pwr.getMilliampsCharge(), _pwr.getMilliampsDischarge(), _pwr.isUsbIn(), _pwr.isCharging(), _pwr.isChargeDone());
 
                 if (_pwr.getEvents().low_battery && _led_task) {
                     SYS_W("battery low");

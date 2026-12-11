@@ -43,7 +43,7 @@ struct ble_gatt_access_ctxt;
  *  CFG_WRITE  4F524249-4346-4701-8000-000000000003  write          CFGLink::TransBlob
  *  CMD        4F524249-4346-4701-8000-000000000004  write          1 byte: which CMD
  *  CMD_RESP   4F524249-4346-4701-8000-000000000005  read + notify  2 bytes: which CMD + SUCCESS/FAIL
- *  STATUS     4F524249-4346-4701-8000-000000000006  read + notify  16 bytes: RGB state, something else to be updated, reserved
+ *  STATUS     4F524249-4346-4701-8000-000000000006  read + notify  32 bytes: RGB state, something else to be updated, reserved
  * 
 *********************************************************************************************************************************/
 
@@ -99,7 +99,7 @@ class CFGLink {
         static constexpr uint32_t BLOB_MAGIC      = 0x4942524F; // 'ORBI' in little endian
         static constexpr uint16_t BLOB_PROTOCOL_V = Config::CFG_VERSION - 6; // format version of the blob
         static constexpr uint16_t CHUNK_PREFIX    = 2; // every chunk starts with a uint16 offset
-        static constexpr uint16_t STATUS_LEN      = 16;
+        static constexpr uint16_t STATUS_LEN      = 32;
 
         struct TransBlob {
             /* 4 */   uint32_t magic;
@@ -124,7 +124,7 @@ class CFGLink {
         uint32_t _last_status_ms   = 0;
         uint8_t  _last_cmd    = 0; // last command, reported when CMD_RESP is read
         uint8_t  _last_result = 0; // and last command result
-        uint8_t  _status[16]       = {};
+        uint8_t  _status[STATUS_LEN] = {};
 
         // receive buffer for CFG_WRITE, fed with offset+data chunks
         uint8_t  _rx[sizeof(TransBlob)] = {};

@@ -467,6 +467,12 @@ void CFGLink::update() {
     // rate instead of guessing
     _status[15] = (uint8_t)sys.reportPeriodMs();
 
+    // currents and voltage
+    _put16(_status + 16, sys.pwr().getMilliampsCharge());
+    _put16(_status + 18, sys.pwr().getMilliampsDischarge());
+    _put16(_status + 20, sys.pwr().getMillivolts());
+    for (uint16_t i = 22; i < STATUS_LEN; i++) _status[i] = 0;// the rest of the block is reserved
+
     // push it to whoever talked to us last, a failed notify just means nobody
     // subscribed and is ignored
     if (_subscribed_conn != BLE_HS_CONN_HANDLE_NONE) {
