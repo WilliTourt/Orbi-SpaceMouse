@@ -53,6 +53,14 @@ private:
     double m_maxApiTimeMs = 0;
     ULONGLONG m_nextOpenAttempt = 0;
     bool m_updating = false;
+    double m_smoothedDt = 0.0;
+    CComPtr<IDispatch> m_cachedDoc;
+    CComPtr<IDispatch> m_cachedView;
+    DISPID m_graphicsUpdate = DISPID_UNKNOWN;
+    DISPID m_graphicsRedraw = DISPID_UNKNOWN;
+    ULONGLONG m_lastDocCheck = 0;
+    int  m_traceTick = 0;
+    int  m_callsThisTick = 0;
     bool m_motionLogged = false;
     ULONGLONG m_nextErrorLog = 0;
 };
