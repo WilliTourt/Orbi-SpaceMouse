@@ -22,13 +22,22 @@ bool Profile::matchesExe(const std::string& exeLower) const
 
 namespace profiles {
 
+namespace {
+
+void setAllAxes(Profile& p, AxisOutput kind)
+{
+    for (int index = 0; index < OrbiFrame::kAxisCount; ++index)
+        p.axis[index].kind = kind;
+}
+
+}  // namespace
+
 Profile blank()
 {
     Profile p;
     p.id   = "blank";
     p.name = "空白";
-    for (int i = 0; i < OrbiFrame::kAxisCount; ++i)
-        p.axisOutput[i] = AxisOutput::None;
+    setAllAxes(p, AxisOutput::None);
     return p;
 }
 
@@ -39,10 +48,9 @@ Profile passthrough()
     p.name = "原生 3D（透传）";
     p.responseCurve = 1.00f;
     p.deadzone      = 0.02f;
-    for (int i = 0; i < OrbiFrame::kAxisCount; ++i) {
-        p.axisOutput[i] = AxisOutput::Passthrough;
-        p.axisScale[i]  = 1.0f;
-    }
+    setAllAxes(p, AxisOutput::Passthrough);
+    for (int index = 0; index < OrbiFrame::kAxisCount; ++index)
+        p.axis[index].gain = 1.0f;
     return p;
 }
 
@@ -56,16 +64,14 @@ Profile mouseWheel()
     p.smooth        = 0.45f;
 
     // X/Y 平移 → 鼠标移动；Z 推近拉远 → 滚轮
-    p.axisOutput[OrbiFrame::X]  = AxisOutput::None;
-    p.axisOutput[OrbiFrame::Y]  = AxisOutput::None;
-    p.axisOutput[OrbiFrame::Z]  = AxisOutput::Wheel;
-    p.axisOutScale[OrbiFrame::Z] = 1.0f;
+    setAllAxes(p, AxisOutput::None);
+    p.axis[OrbiFrame::Z].kind = AxisOutput::Wheel;
+    p.axis[OrbiFrame::Z].gain = 1.0f;
 
-    // 旋转轴先不做默认映射
-    p.axisOutput[OrbiFrame::Rx] = AxisOutput::MouseY;
-    p.axisOutput[OrbiFrame::Ry] = AxisOutput::MouseX;
-    p.axisOutScale[OrbiFrame::Ry] = -1.0f;
-    p.axisOutput[OrbiFrame::Rz] = AxisOutput::None;
+    // 旋转轴带动鼠标：前后倾 → 上下，左右倾 → 左右（反向更合直觉）
+    p.axis[OrbiFrame::Rx].kind = AxisOutput::MouseY;
+    p.axis[OrbiFrame::Ry].kind = AxisOutput::MouseX;
+    p.axis[OrbiFrame::Ry].gain = -1.0f;
 
     // 按键默认：左键 / 右键 / 中键
     p.buttons[0].type = ActionType::MouseClick;

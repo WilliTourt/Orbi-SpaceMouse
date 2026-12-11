@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 1.2.1 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,6 +50,7 @@ qt_add_executable(OrbiStudio WIN32
     src/app/main.cpp
     src/app/DeviceConfig.cpp
     src/app/UpdateCheck.cpp
+    src/app/AppProfiles.cpp
     src/app/MainWindow.cpp
     src/app/MainWindow.h
     src/app/GlView.cpp
@@ -153,6 +154,44 @@ target_link_libraries(OrbiTdxShim PRIVATE ole32 oleaut32)
 target_compile_options(OrbiTdxShim PRIVATE /utf-8 /W3)
 
 # ============================================================
+#  TDxNavLib.dll —— navlib 兼容层
+#
+#  KiCad 的 3D 查看器和 PCB 编辑器都走 navlib：它们 LoadLibrary(L"TDxNavLib")
+#  然后 NlCreate 交进来一张「读/写相机」的回调表。这个 DLL 顶替 3Dconnexion
+#  的导航库，六轴从 OrbiStudio 的共享内存拿，相机数学我们自己算。
+#  放进 KiCad 的 bin 目录就生效，删掉就恢复原状。
+# ============================================================
+add_library(OrbiNavlib SHARED
+    src/navlib/navlib_shim.cpp
+    src/navlib/navlib_motion.cpp
+    src/navlib/navlib_log.cpp
+    src/navlib/TDxNavLib.def
+)
+set_target_properties(OrbiNavlib PROPERTIES
+    OUTPUT_NAME "TDxNavLib"
+    PREFIX ""
+)
+target_compile_definitions(OrbiNavlib PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+)
+target_compile_options(OrbiNavlib PRIVATE /utf-8 /W3)
+
+# 自检工具：不需要 KiCad、不需要真设备
+add_executable(OrbiNavlibTest src/tools/navlibtest/navlibtest.cpp)
+target_compile_definitions(OrbiNavlibTest PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+)
+target_compile_options(OrbiNavlibTest PRIVATE /utf-8 /W3)
+add_dependencies(OrbiNavlibTest OrbiNavlib)
+
+# Bambu Studio 那条原生路（Raw Input + VID/PID + 7/13 字节报文）的验证工具
+add_executable(OrbiBambuProbe src/tools/bambuprobe/bambuprobe.cpp)
+target_compile_definitions(OrbiBambuProbe PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+)
+target_compile_options(OrbiBambuProbe PRIVATE /utf-8 /W3)
+
+# ============================================================
 #  OrbiTdxProbe —— 兼容层验收工具
 # ============================================================
 add_executable(OrbiTdxProbe src/tools/tdxprobe/tdxprobe.cpp)
@@ -162,22 +201,6 @@ target_compile_definitions(OrbiTdxProbe PRIVATE
 )
 target_link_libraries(OrbiTdxProbe PRIVATE ole32 oleaut32)
 target_compile_options(OrbiTdxProbe PRIVATE /utf-8 /W3)
-
-# ============================================================
-#  OrbiSiaProbe —— Si 劫持路线的可行性探针
-#
-#  产物故意叫 OrbiSiaProbe.dll，用的时候手动改名 siappdll.dll 放进目标程序目录。
-#  它只写一行日志，用来证明「目标程序会不会加载同目录的同名 DLL」。
-# ============================================================
-add_library(OrbiSiaProbe SHARED src/tools/siaprobe/siaprobe.cpp)
-set_target_properties(OrbiSiaProbe PROPERTIES
-    OUTPUT_NAME "OrbiSiaProbe"
-    PREFIX ""
-)
-target_compile_definitions(OrbiSiaProbe PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-)
-target_compile_options(OrbiSiaProbe PRIVATE /utf-8 /W3)
 
 # ============================================================
 #  OrbiExoDrive —— 从外面遥控 CAD
@@ -192,45 +215,7 @@ target_compile_definitions(OrbiExoDrive PRIVATE
 target_link_libraries(OrbiExoDrive PRIVATE ole32 oleaut32)
 target_compile_options(OrbiExoDrive PRIVATE /utf-8 /W3)
 
-# ============================================================
-#  OrbiRpcBridge —— 顶替 3Dconnexion 服务的那一层
-#
-#  原厂 CAD 插件靠三样东西找到"驱动"：
-#    1. 一个类名 MAGELLAN_3D_CONTROLLER 的窗口
-#    2. ncalrpc 上的 Magellan3DController RPC 端点
-#    3. CommandEvent / MotionEvent 两类窗口消息
-#  这个进程把三样都给出来，插件就以为还是在跟 3DxWare 说话。
-#
-#  由 OrbiStudio 自动拉起，用户不需要单独开它。
-# ============================================================
-
-set(BRIDGE_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/bridge-gen")
-file(MAKE_DIRECTORY "${BRIDGE_GEN_DIR}")
-
-add_custom_command(
-    OUTPUT "${BRIDGE_GEN_DIR}/controller_s.c" "${BRIDGE_GEN_DIR}/controller_c.c"
-           "${BRIDGE_GEN_DIR}/controller.h"
-    COMMAND midl /nologo /env x64 /Oicf /robust /protocol dce /app_config
-            /client stub /server stub /out "${BRIDGE_GEN_DIR}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/controller.idl"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/controller.idl"
-    COMMENT "MIDL: controller.idl"
-)
-
-add_executable(OrbiRpcBridge
-    src/bridge/bridge.cpp
-    src/bridge/common.cpp
-    "${BRIDGE_GEN_DIR}/controller_s.c"
-)
-
-target_include_directories(OrbiRpcBridge PRIVATE "${BRIDGE_GEN_DIR}" src/bridge)
-target_compile_definitions(OrbiRpcBridge PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-)
-target_link_libraries(OrbiRpcBridge PRIVATE Rpcrt4 user32)
-target_compile_options(OrbiRpcBridge PRIVATE /utf-8 /W3)
-
 # Stage the Windows desktop distribution for the installer.
-install(TARGETS OrbiStudio OrbiRpcBridge OrbiSolidWorks OrbiTdxShim RUNTIME DESTINATION .)
+install(TARGETS OrbiStudio OrbiSolidWorks OrbiTdxShim OrbiNavlib RUNTIME DESTINATION .)
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
 include(InstallRequiredSystemLibraries)

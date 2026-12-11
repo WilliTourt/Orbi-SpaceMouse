@@ -7,11 +7,15 @@ namespace orbi::core {
 // 单个轴的调校参数。整套会随配置保存。
 struct AxisSettings
 {
+    static constexpr int minOutputPercent = 100;
+    static constexpr int maxOutputPercent = 300;
     float deadzone  = 0.02f;   // 0 .. 0.4
     float axisDeadzone[6] = {-1,-1,-1,-1,-1,-1};
     float curve     = 1.00f;   // 0.5 .. 3.0，1.0 = 线性
     float scale[OrbiFrame::kAxisCount]    = {1, 1, 1, 1, 1, 1};
     bool  reversed[OrbiFrame::kAxisCount] = {false, false, false, false, false, false};
+    bool extendedOutput[OrbiFrame::kAxisCount] = {};
+    int outputPercent[OrbiFrame::kAxisCount] = {200, 200, 200, 200, 200, 200};
     float smooth = 0.30f;      // 0 = 不做低通，1 = 完全跟随上一帧
 };
 
@@ -26,7 +30,7 @@ public:
     void setSettings(const AxisSettings& s) { m_s = s; }
     const AxisSettings& settings() const { return m_s; }
 
-    // in: 原始帧；out: 6 个归一化值，范围 -1..1
+    // 输出以 ±1 为标准满量程，可按轴扩展。
     void process(const OrbiFrame& in, float out[OrbiFrame::kAxisCount]);
 
     // 清零内部状态（重新连接设备时用）

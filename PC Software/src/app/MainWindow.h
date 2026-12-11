@@ -5,6 +5,7 @@
 #include <QKeySequence>
 #include <QVector>
 #include "DeviceConfig.h"
+#include "AppProfiles.h"
 
 #include <atomic>
 #include <mutex>
@@ -28,6 +29,7 @@ class GlView;
 class DevicePhoto;
 class AxisSelector;
 class QProgressBar;
+class QSpinBox;
 class QLineEdit;
 class ShortcutRecorder;
 class QButtonGroup;
@@ -71,9 +73,10 @@ private:
     QVariantAnimation* m_inspectorSlide = nullptr;
     QPropertyAnimation* m_viewControlsFade = nullptr;
     QButtonGroup* m_actions = nullptr;
-    int m_assign[3][2] = {};
+    static constexpr int profileCount = 5;
+    int m_assign[profileCount][2] = {};
     int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
-    orbi::core::AxisSettings m_settings[3];
+    orbi::core::AxisSettings m_settings[profileCount];
     void activateProfile(int profile);
     QWidget* buildSettings();
     QWidget* buildAxisReset();
@@ -89,7 +92,7 @@ private:
     BatteryIndicator* m_batteryIcon=nullptr;
     QLineEdit* m_search=nullptr;
     ShortcutRecorder* m_recorder=nullptr;
-    QKeySequence m_shortcuts[3][2];
+    QKeySequence m_shortcuts[profileCount][2];
     QProgressBar* m_live=nullptr;
     int m_selected = -1;
     QWidget* m_previewDisconnect = nullptr;
@@ -120,6 +123,8 @@ private:
     QLabel*               m_dzValue      = nullptr;
     QLabel*               m_scaleValue   = nullptr;
     QCheckBox*            m_reverseCheck = nullptr;
+    QCheckBox*            m_extendOutput = nullptr;
+    QSpinBox*             m_outputLimit = nullptr;
     int                   m_editAxis     = 0;
 
     // 从控件读值写进处理链并存盘
@@ -127,10 +132,12 @@ private:
     void saveFeel();
     // 从处理链读值刷新控件
     void refreshFeelControls();
+    void setProfileTitle(const QString& title);
 
     // ---- 设备 ----
     orbi::core::HidDevice     m_dev;
     orbi::core::AxisProcessor m_axis;
+    orbi::core::AxisProcessor m_axisPreview;
     std::mutex                m_frameMutex;
     orbi::core::OrbiFrame     m_latest;
     std::atomic<bool>         m_hasFrame{false};
@@ -140,15 +147,19 @@ private:
     orbi::core::MappingEngine m_mapping;
     orbi::core::Profile       m_profile;
     orbi::core::AppWatcher    m_watcher;
+    AppProfiles               m_apps;          // 按应用生效的配置（%APPDATA%\Orbi\apps\*.json）
+    QString                   m_currentApp;    // 当前套用的应用配置 id，空 = 用内置三套之一
+    QString                   m_lastForeground;// 上一次记日志的前台窗口，避免刷屏
+    void                      applyAppProfile(const AppProfile& app);
     qint64                    m_lastTick     = 0;
     qint64                    m_lastAppCheck = 0;
+    quintptr                  m_lastForegroundWindow = 0;
 
     // ---- 给插件用的共享内存 ----
     orbi::core::SharedStateWriter m_shared;
     uint32_t                      m_lastRateHz = 0;
 
-    // ---- 顶替 3Dconnexion 服务的桥接进程（由本程序自动拉起）----
-    QProcess*                     m_bridge = nullptr;
+    // ---- 顶替 3Dconnexion 服务的桥接进程已移除（不再依赖 3DxWare）----
 
     // 速率统计
     uint64_t m_lastFrameCount = 0;

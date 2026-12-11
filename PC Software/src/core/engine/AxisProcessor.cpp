@@ -55,6 +55,10 @@ void AxisProcessor::process(const OrbiFrame& in, float out[OrbiFrame::kAxisCount
         if (m_s.reversed[i])
             v = -v;
 
+        if (m_s.extendedOutput[i])
+            v *= std::clamp(m_s.outputPercent[i], AxisSettings::minOutputPercent,
+                            AxisSettings::maxOutputPercent) / 100.0f;
+
         // 6. 一阶低通
         const float a = clampf(m_s.smooth, 0.0f, 0.95f);
         if (!m_started)

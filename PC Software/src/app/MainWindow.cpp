@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QKeyEvent>
 #include "ConfigComboBox.h"
+#include "ConfigSpinBox.h"
 #include "SegmentedChoice.h"
 #include "StudioDialog.h"
 #include "BatteryIndicator.h"
@@ -49,6 +50,7 @@
 #include <QSignalBlocker>
 #include <QProcess>
 #include <QFile>
+#include <QDir>
 #include <QCoreApplication>
 #include <QTimer>
 #include <QDateTime>
@@ -58,6 +60,9 @@
 
 #include <cmath>
 #include <chrono>
+#include <algorithm>
+#include <iterator>
+#include <QDebug>
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -393,6 +398,10 @@ const QStringList& actionNames() {
     static const QStringList names={"无动作","鼠标左键","鼠标右键","鼠标中键","Esc","退格","撤销","自定义快捷键"};
     return names;
 }
+const QStringList& profileNames() {
+    static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio"};
+    return names;
+}
 oc::KeyStroke shortcutStroke(QKeyCombination chord){
     const int key=chord.key();
     int usage=0;
@@ -565,7 +574,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(new QShortcut(QKeySequence(Qt::Key_Escape),this),&QShortcut::activated,this,[this]{if(m_back->isVisible())m_back->click();else if(m_page>=1 && m_page<=4)m_name->click();});
 
     m_profile=oc::profiles::mouseWheel();
-    for(int profile=0;profile<3;++profile){
+    m_apps.ensureDefaults();
+    m_apps.reload();
+    for(int profile=0;profile<profileCount;++profile){
         auto& settings=m_settings[profile];
         settings.deadzone=m_profile.deadzone;
         settings.smooth=m_profile.smooth;
@@ -605,18 +616,6 @@ MainWindow::MainWindow(QWidget* parent)
     discovery->start(1500);
     connectDevice();
 
-    // ---- 自动拉起桥接进程：让原厂 CAD 插件能直接找到"驱动" ----
-    {
-        const QString bridgePath =
-            QCoreApplication::applicationDirPath() + QStringLiteral("/OrbiRpcBridge.exe");
-        if (QFile::exists(bridgePath)) {
-            m_bridge = new QProcess(this);
-            m_bridge->setProgram(bridgePath);
-            m_bridge->setArguments({QStringLiteral("--gain"), QStringLiteral("2048")});
-            m_bridge->start();
-        }
-    }
-
     m_lastRateTick = QDateTime::currentMSecsSinceEpoch();
     m_lastTick     = m_lastRateTick;
 
@@ -630,10 +629,6 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
-    if (m_bridge) {
-        m_bridge->terminate();
-        m_bridge->waitForFinished(2000);
-    }
     m_dev.close();
 }
 
@@ -678,6 +673,7 @@ void MainWindow::connectDevice()
                 m_battText->setText("电量 —");
                 m_batteryIcon->setCharge(-1, false);
                 m_axis.reset();
+                m_axisPreview.reset();
                 m_live->setValue(0);
                 m_mapping.processButtons(0);
                 if (m_gl) m_gl->setJoystickPose({});
@@ -747,12 +743,70 @@ oc::OrbiFrame::LedColors lightingPreview(const QByteArray& blob,const oc::OrbiFr
 }
 }
 
+// 前台切换和配置匹配写一行到 %TEMP%\OrbiStudio.log。
+// GUI 程序没有控制台，出问题时让他把这个文件发过来就行。
+static void logAppLine(const QString& text)
+{
+    static const QString path = QDir::tempPath() + QStringLiteral("/OrbiStudio.log");
+    QFile file(path);
+    if (!file.open(QIODevice::Append | QIODevice::Text)) {
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+            return;
+    }
+    if (file.size() > 256 * 1024) {
+        file.close();
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+            return;
+    }
+    const QByteArray stamp =
+        QDateTime::currentDateTime().toString(Qt::ISODate).toUtf8();
+    file.write(stamp);
+    file.write(" ");
+    file.write(text.toUtf8());
+    file.write("\n");
+}
+
 void MainWindow::onTick()
 {
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     double dt = m_lastTick ? double(nowMs - m_lastTick) / 1000.0 : 0.016;
     dt = std::clamp(dt, 0.001, 0.100);
     m_lastTick = nowMs;
+
+    const auto foreground = reinterpret_cast<quintptr>(GetForegroundWindow());
+    if (foreground != m_lastForegroundWindow || nowMs - m_lastAppCheck >= 500) {
+        m_lastForegroundWindow = foreground;
+        m_lastAppCheck = nowMs;
+        const auto app = m_watcher.query();
+        if (app.valid && app.exeName != "orbistudio.exe") {
+            const QString exe   = QString::fromStdString(app.exeName);
+            const QString title = QString::fromStdString(app.title);
+            const AppProfile* matched = app.valid ? m_apps.match(exe, title) : nullptr;
+
+            const QString key = exe + QLatin1Char('|') + title;
+            if (key != m_lastForeground) {
+                m_lastForeground = key;
+                logAppLine(QStringLiteral("foreground %1 | %2 | %3")
+                               .arg(exe, title,
+                                    matched ? matched->id : QStringLiteral("内置")));
+            }
+
+            const int active = exe == QStringLiteral("sldworks.exe") ? 1
+                             : exe == QStringLiteral("blender.exe") ? 2
+                             : exe == QStringLiteral("pcbnew.exe") || exe == QStringLiteral("kicad.exe") ||
+                               exe == QStringLiteral("eeschema.exe") ? 3
+                             : exe == QStringLiteral("bambu-studio.exe") ? 4
+                             : 0;
+            if (active != m_activeProfile || (!matched && !m_currentApp.isEmpty())) {
+                m_currentApp.clear();
+                activateProfile(active);
+            }
+            if (matched) {
+                if (m_currentApp != matched->id)
+                    applyAppProfile(*matched);
+            }
+        }
+    }
 
     oc::OrbiFrame f;
     bool has = false;
@@ -766,6 +820,18 @@ void MainWindow::onTick()
 
     if (has) {
         m_axis.process(f, m_axisOut);
+
+        // 设备停止上报时立刻当回中处理，否则按住的鼠标键和 J/K/L 会卡住
+        {
+            using namespace std::chrono;
+            const uint64_t nowUs =
+                uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
+            if (f.timestampUs && nowUs > f.timestampUs && (nowUs - f.timestampUs) > 250000ull) {
+                std::fill(std::begin(m_axisOut), std::end(m_axisOut), 0.0f);
+                m_mapping.releaseAll();
+            }
+        }
+
         if (m_gl) {
             if(m_snapshot.config.size()==120){
                 const auto* cfg=reinterpret_cast<const quint8*>(m_snapshot.config.constData()+10);
@@ -780,8 +846,11 @@ void MainWindow::onTick()
             m_gl->setJoystickPose(f);
         }
 
-        if(m_page==1 && m_editAxis>=0)
-            m_live->setValue(qRound(100.f*f.axis[m_editAxis]/oc::OrbiFrame::kLogicalMax));
+        if (m_page == 1 && m_editAxis >= 0) {
+            float preview[oc::OrbiFrame::kAxisCount];
+            m_axisPreview.process(f, preview);
+            m_live->setValue(qRound(100.f * preview[m_editAxis]));
+        }
 
         // 输出到系统（开关关着时内部直接返回）
         m_mapping.processAxes(m_axisOut, dt);
@@ -809,15 +878,6 @@ void MainWindow::onTick()
         m_mapping.tick(nowUs);
     }
 
-    // 前台应用（每 500ms）
-    if (nowMs - m_lastAppCheck >= 500) {
-        m_lastAppCheck = nowMs;
-        const auto app = m_watcher.query();
-        const int active=app.exeName=="sldworks.exe" ? 1 : app.exeName=="blender.exe" ? 2 : 0;
-        if(active!=m_activeProfile)activateProfile(active);
-
-    }
-
     // 采样率统计（每秒一次）
     if (nowMs - qint64(m_lastRateTick) >= 1000) {
         const uint64_t c    = m_dev.frameCount();
@@ -831,6 +891,7 @@ void MainWindow::onTick()
 
 void MainWindow::setLinkStatus(bool connected, const QString& text)
 {
+    if(!connected)m_mapping.releaseAll();
     if(m_connected!=connected){
         m_connected=connected;
         m_previewDisconnect->setVisible(!connected);
@@ -975,14 +1036,15 @@ QWidget* MainWindow::buildTopBar()
         m_mapping.setEnabled(enabled);
     });
     auto* group=new QButtonGroup(this);
-    const QStringList names={"通用","SolidWorks","Blender"};
+    const auto& names = profileNames();
+    const QStringList icons={"","solidworks","blender","kicad","bambu-studio"};
     for(int i=0;i<names.size();++i){
         auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
         button->setCheckable(true);
         button->setAccessibleName(names[i]);
         button->setToolTip(names[i]);
-        if(i)button->setIcon(QIcon(":/art/"+names[i].toLower()+".png"));
+        if(i)button->setIcon(QIcon(":/art/"+icons[i]+".png"));
         else button->setText("通用");
         button->setIconSize(QSize(23,23));
         button->setMinimumSize(44,38);
@@ -1225,7 +1287,7 @@ QWidget* MainWindow::buildContent()
         if(m_editAxis!=i)static_cast<FrameFade*>(m_detailFade)->capture();
         m_editAxis=i;
         m_stack->setCurrentIndex(0);
-        m_pageTitle->setText(QStringList{"平移 X","平移 Y","平移 Z","旋转 X","旋转 Y","旋转 Z"}[i]);
+        setProfileTitle(QStringList{"平移 X","平移 Y","平移 Z","旋转 X","旋转 Y","旋转 Z"}[i]);
         refreshFeelControls();
 
     };
@@ -1375,7 +1437,7 @@ QWidget* MainWindow::buildFeelPage()
     h->setSpacing(12);
 
     auto* rv=h;
-    rv->addWidget(new QLabel("实时输入"));
+    rv->addWidget(new QLabel("处理后预览"));
     m_live=new QProgressBar;
     m_live->setObjectName("AxisLiveInput");
     m_live->setRange(-100,100);
@@ -1442,6 +1504,22 @@ QWidget* MainWindow::buildFeelPage()
     m_reverseCheck->setCursor(Qt::PointingHandCursor);
     connect(m_reverseCheck,&QCheckBox::toggled,this,&MainWindow::saveFeel);
     rv->addWidget(m_reverseCheck);
+    auto* outputRow = new QHBoxLayout;
+    m_extendOutput = new AnimatedCheckBox(QStringLiteral("扩展输出"));
+    m_outputLimit = new ConfigSpinBox<QSpinBox>;
+    m_outputLimit->setObjectName("OutputLimit");
+    m_outputLimit->setAccessibleName(QStringLiteral("最大输出"));
+    m_outputLimit->setRange(oc::AxisSettings::minOutputPercent, oc::AxisSettings::maxOutputPercent);
+    m_outputLimit->setSuffix(QStringLiteral("%"));
+    m_outputLimit->setFixedHeight(orbi::theme::formControlHeight);
+    m_outputLimit->setKeyboardTracking(false);
+    m_outputLimit->setEnabled(false);
+    outputRow->addWidget(m_extendOutput);
+    outputRow->addStretch();
+    outputRow->addWidget(m_outputLimit);
+    rv->addLayout(outputRow);
+    connect(m_extendOutput, &QCheckBox::toggled, this, &MainWindow::saveFeel);
+    connect(m_outputLimit, &QSpinBox::valueChanged, this, &MainWindow::saveFeel);
     rv->addWidget(new QLabel("设置自动保存到当前软件配置。"));
 
     rv->addStretch(1);
@@ -1461,23 +1539,38 @@ void MainWindow::saveFeel(){
     settings.axisDeadzone[m_editAxis]=m_dzSlider->value()/1000.f;
     settings.scale[m_editAxis]=m_scaleSlider->value()/100.f;
     settings.reversed[m_editAxis]=m_reverseCheck->isChecked();
+    settings.extendedOutput[m_editAxis] = m_extendOutput->isChecked();
+    settings.outputPercent[m_editAxis] = m_outputLimit->value();
     if(!ProfileStore::save(settings,m_editProfile)){
         refreshFeelControls();
         StudioDialog::warning(this,"配置","无法保存轴设置，已恢复上次保存的值。");
         return;
     }
     m_settings[m_editProfile]=settings;
+    m_axisPreview.setSettings(settings);
+    m_axisPreview.reset();
+    m_outputLimit->setEnabled(settings.extendedOutput[m_editAxis]);
+    const int limit = settings.extendedOutput[m_editAxis] ? settings.outputPercent[m_editAxis] : 100;
+    m_live->setRange(-limit, limit);
     if(m_editProfile==m_activeProfile)activateProfile(m_activeProfile);
 }
 
 void MainWindow::refreshFeelControls(){
     if(m_editAxis<0)return;
     const auto& s=m_settings[m_editProfile];
+    m_axisPreview.setSettings(s);
+    m_axisPreview.reset();
     QSignalBlocker dz(m_dzSlider), scale(m_scaleSlider), reverse(m_reverseCheck);
+    const QSignalBlocker extension(m_extendOutput), outputLimit(m_outputLimit);
     const float zone=s.axisDeadzone[m_editAxis];
     m_dzSlider->setValue(qRound((zone<0?s.deadzone:zone)*1000));
     m_scaleSlider->setValue(qRound(s.scale[m_editAxis]*100));
     m_reverseCheck->setChecked(s.reversed[m_editAxis]);
+    m_extendOutput->setChecked(s.extendedOutput[m_editAxis]);
+    m_outputLimit->setValue(s.outputPercent[m_editAxis]);
+    m_outputLimit->setEnabled(s.extendedOutput[m_editAxis]);
+    const int limit = s.extendedOutput[m_editAxis] ? s.outputPercent[m_editAxis] : 100;
+    m_live->setRange(-limit, limit);
     applyFeel();
 }
 
@@ -1488,6 +1581,48 @@ void MainWindow::activateProfile(int profile){
     m_profile=profile ? oc::profiles::passthrough() : oc::profiles::mouseWheel();
     for(int i=0;i<2;++i)m_profile.buttons[i*3]=buttonAction(m_assign[profile][i],m_shortcuts[profile][i]);
     m_mapping.setProfile(&m_profile);
+
+    // 回到内置配置时把输出速度也复位，别把上一个应用的速度带过来
+    m_mapping.setMouseSpeedPps(1100.0f);
+    m_mapping.setWheelStepsPps(7.0f);
+    m_mapping.setDragSpeedPps(900.0f);
+    m_mapping.setKeyRateHz(6.0f);
+    m_mapping.setRecycleRadius(260);
+    if (!m_currentApp.isEmpty()) {
+        for (const auto& app : m_apps.all()) {
+            if (app.id == m_currentApp) {
+                applyAppProfile(app);
+                break;
+            }
+        }
+    }
+}
+
+// 按应用套用：只换轴映射和输出速度，按键仍用界面上绑好的那两个
+void MainWindow::applyAppProfile(const AppProfile& app){
+    m_mapping.releaseAll();
+
+    for(int index=0;index<oc::OrbiFrame::kAxisCount;++index)
+        m_profile.axis[index]=app.profile.axis[index];
+
+    auto feel = m_settings[m_activeProfile];
+    if (app.ownFeel) {
+        feel.deadzone = app.feel.deadzone;
+        feel.curve = app.feel.curve;
+        feel.smooth = app.feel.smooth;
+    }
+    m_axis.setSettings(feel);
+    m_axis.reset();
+
+    m_mapping.setProfile(&m_profile);
+    m_mapping.setDragSpeedPps(app.dragSpeedPps);
+    m_mapping.setWheelStepsPps(app.wheelStepsPps);
+    m_mapping.setKeyRateHz(app.keyRateHz);
+    m_mapping.setRecycleRadius(app.recycleRadius);
+
+    m_currentApp=app.id;
+    logAppLine(QStringLiteral("profile -> %1").arg(app.id));
+    qInfo()<<"app profile ->"<<app.id;
 }
 
 QWidget* MainWindow::buildAxisReset(){
@@ -1498,7 +1633,7 @@ QWidget* MainWindow::buildAxisReset(){
     auto* target=new ConfigComboBox;
     target->setProperty("outlinedFormControl", true);
     target->setFixedHeight(orbi::theme::formControlHeight);
-    target->addItems({"通用","SolidWorks","Blender"});
+    target->addItems(profileNames());
     auto* reset=new HoverButton("恢复此配置的六轴参数");
     reset->setObjectName("Mode");
     resetRow->addWidget(reset);
@@ -1636,9 +1771,9 @@ void MainWindow::goTo(int index){
     if(index==1){
         if(!same){m_editAxis=-1;m_selector->clearSelection();m_modelAxes->clearSelection();}
         if(m_editAxis>=0)m_selector->selected(m_editAxis);
-        else {m_pageTitle->setText("摇杆");m_stack->setCurrentIndex(2);}
+        else {setProfileTitle("摇杆");m_stack->setCurrentIndex(2);}
     } else if(index==2 || index==3){
-        m_pageTitle->setText(index==2?"侧键 R":"侧键 L");
+        setProfileTitle(index==2?"侧键 R":"侧键 L");
         m_recorder->setKeySequence(m_shortcuts[m_editProfile][index-2]);
         m_recorder->parentWidget()->setVisible(m_assign[m_editProfile][index-2]==7);
         m_search->clear();
@@ -1651,6 +1786,12 @@ void MainWindow::goTo(int index){
     refreshLabels();
     if(!m_gear->isHidden())m_gear->raise();
     if(m_pageFade && m_pageFade->isVisible())m_pageFade->raise();
+}
+
+void MainWindow::setProfileTitle(const QString& title)
+{
+    m_pageTitle->setText(QStringLiteral("<b>%1</b><span style=\"font-weight:400;\"> · %2</span>")
+        .arg(title.toHtmlEscaped(), profileNames().at(m_editProfile).toHtmlEscaped()));
 }
 
 void MainWindow::applyTheme(bool dark){

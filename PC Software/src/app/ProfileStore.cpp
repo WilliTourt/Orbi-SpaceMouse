@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <algorithm>
 
 namespace {
 
@@ -22,7 +23,8 @@ QString ProfileStore::path(int profile)
 
     const QString dir = base + QStringLiteral("/Orbi");
     QDir().mkpath(dir);
-    return dir + QStringList{"/feel.json","/feel-solidworks.json","/feel-blender.json"}.at(profile);
+    return dir + QStringList{"/feel.json","/feel-solidworks.json","/feel-blender.json",
+                             "/feel-kicad.json","/feel-bambu-studio.json"}.at(profile);
 }
 
 bool ProfileStore::load(orbi::core::AxisSettings& out, int profile)
@@ -49,6 +51,16 @@ bool ProfileStore::load(orbi::core::AxisSettings& out, int profile)
     const QJsonArray rev = o.value(QStringLiteral("reversed")).toArray();
     for (int i = 0; i < kAxisCount && i < rev.size(); ++i)
         s.reversed[i] = rev.at(i).toBool(s.reversed[i]);
+
+    const auto extended = o.value(QStringLiteral("extendedOutput")).toArray();
+    const auto limits = o.value(QStringLiteral("outputPercent")).toArray();
+    for (int i = 0; i < kAxisCount; ++i) {
+        if (i < extended.size())
+            s.extendedOutput[i] = extended.at(i).toBool(s.extendedOutput[i]);
+        if (i < limits.size())
+            s.outputPercent[i] = std::clamp(limits.at(i).toInt(s.outputPercent[i]),
+                orbi::core::AxisSettings::minOutputPercent, orbi::core::AxisSettings::maxOutputPercent);
+    }
 
     const auto zones = o.value("axisDeadzone").toArray();
     for (int i=0; i<kAxisCount && i<zones.size(); ++i)
@@ -77,6 +89,14 @@ bool ProfileStore::save(const orbi::core::AxisSettings& s, int profile)
     for (int i = 0; i < kAxisCount; ++i)
         rev.append(s.reversed[i]);
     o.insert(QStringLiteral("reversed"), rev);
+    QJsonArray extended;
+    QJsonArray limits;
+    for (int i = 0; i < kAxisCount; ++i) {
+        extended.append(s.extendedOutput[i]);
+        limits.append(s.outputPercent[i]);
+    }
+    o.insert(QStringLiteral("extendedOutput"), extended);
+    o.insert(QStringLiteral("outputPercent"), limits);
 
     QSaveFile f(path(profile));
     if (!f.open(QIODevice::WriteOnly))

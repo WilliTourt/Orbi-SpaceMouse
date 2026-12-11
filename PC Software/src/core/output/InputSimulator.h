@@ -58,6 +58,22 @@ public:
     static bool mouseUp(MouseBtn b);
     static bool mouseClick(MouseBtn b);
 
+    // 裸按键：不带修饰键，按住/抬起自己管。
+    // 拖拽手势要「先按住空格再拖」时用这个，不要用 tap。
+    static bool keyDownRaw(uint16_t usage, bool extended = false);
+    static bool keyUpRaw(uint16_t usage, bool extended = false);
+
+    // 修饰键按住 / 抬起（滚轮带 Ctrl、拖拽带 Shift 这类）
+    static bool modifierDown(uint8_t modifiers);
+    static bool modifierUp(uint8_t modifiers);
+
+    // 鼠标按键当前是否按着（含我们自己注入的）
+    static bool isButtonDown(MouseBtn b);
+
+    // 光标位置。拖拽时离锚点太远要挪回来，否则撞屏幕边缘就转不动了。
+    static bool cursorPos(int& x, int& y);
+    static bool setCursorPos(int x, int y);
+
     // 常用组合键便捷入口
     static bool tapScancode(uint16_t scancode, uint8_t modifiers = ModNone, bool extended = false);
 };

@@ -366,6 +366,10 @@ inline QString colors(bool dark,int corners=2)
         QLabel#ActionTitle {font-weight: 700;}
     )QSS").arg(dark ? "#324943" : "#e7f1ed", dark ? "#a4e3d2" : "#126c69",
                dark ? "#82d3c2" : "#126c69").arg(corners == 3 ? footerControlHeight / 2 : radius);
+    css += QStringLiteral(R"QSS(
+        QSpinBox#OutputLimit:disabled { background-color:%1; color:%2; }
+        QSpinBox#OutputLimit:disabled QLineEdit { color:%2; }
+    )QSS").arg(dark ? "#34363b" : "#e4e5e7", dark ? "#92959d" : "#74777d");
     return css;
 }
 

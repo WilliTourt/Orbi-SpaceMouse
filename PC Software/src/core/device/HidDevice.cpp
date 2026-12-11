@@ -126,7 +126,7 @@ std::vector<HidDeviceInfo> enumerateHidDevices()
 bool findMultiAxisDevice(HidDeviceInfo& out)
 {
     for (auto& d : enumerateHidDevices()) {
-        if (d.isMultiAxis() && d.inputReportLength >= OrbiFrame::kPacketBytes) {
+        if (d.isMultiAxis() && d.inputReportLength >= OrbiFrame::kMotionBytes) {
             out = d;
             return true;
         }
@@ -154,7 +154,7 @@ bool HidDevice::open(const HidDeviceInfo& info)
         return false;
 
     m_handle    = h;
-    m_reportLen = std::max<int>(info.inputReportLength, OrbiFrame::kPacketBytes);
+    m_reportLen = std::max<int>(info.inputReportLength, OrbiFrame::kPacketBytes);  // 缓冲按最大包长来
     m_product   = info.product;
     return true;
 }
@@ -229,8 +229,15 @@ void HidDevice::readLoop()
             }
         }
 
-        if (got < size_t(OrbiFrame::kPacketBytes))
+        if (got < size_t(OrbiFrame::kMotionBytes))
             continue;
+
+        // 单独的按键包（report id 3）：只更新按键，姿态沿用上一帧
+        if (buf[0] == OrbiFrame::kButtonReportId) {
+            if (frame.parseButtons(buf.data(), int(got)) && m_onFrame)
+                m_onFrame(frame);
+            continue;
+        }
 
         if (frame.parse(buf.data(), int(got))) {
             if (!receivedFrame && m_onStatus) m_onStatus(true, m_product);

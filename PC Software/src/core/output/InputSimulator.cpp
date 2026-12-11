@@ -261,4 +261,104 @@ bool InputSimulator::mouseClick(MouseBtn b)
     return mouseDown(b) && mouseUp(b);
 }
 
+bool InputSimulator::keyDownRaw(uint16_t usage, bool extended)
+{
+    bool ext = extended;
+    const uint16_t sc = toScanCode(usage, ext);
+    if (!sc)
+        return false;
+
+    INPUT k{};
+    k.type       = INPUT_KEYBOARD;
+    k.ki.wScan   = sc;
+    k.ki.dwFlags = KEYEVENTF_SCANCODE | (ext ? KEYEVENTF_EXTENDEDKEY : 0);
+    std::vector<INPUT> v{ k };
+    return sendInputs(v);
+}
+
+bool InputSimulator::keyUpRaw(uint16_t usage, bool extended)
+{
+    bool ext = extended;
+    const uint16_t sc = toScanCode(usage, ext);
+    if (!sc)
+        return false;
+
+    INPUT k{};
+    k.type       = INPUT_KEYBOARD;
+    k.ki.wScan   = sc;
+    k.ki.dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
+                 | (ext ? KEYEVENTF_EXTENDEDKEY : 0);
+    std::vector<INPUT> v{ k };
+    return sendInputs(v);
+}
+
+bool InputSimulator::modifierDown(uint8_t modifiers)
+{
+    std::vector<INPUT> batch;
+    for (int bit = 0; bit < 4; ++bit) {
+        const uint8_t mask = uint8_t(1u << bit);
+        if (!(modifiers & mask))
+            continue;
+        const uint16_t vk = vkForModifier(mask);
+        if (!vk)
+            continue;
+        INPUT i{};
+        i.type       = INPUT_KEYBOARD;
+        i.ki.wVk     = vk;
+        i.ki.wScan   = uint16_t(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+        i.ki.dwFlags = 0;
+        batch.push_back(i);
+    }
+    return sendInputs(batch);
+}
+
+bool InputSimulator::modifierUp(uint8_t modifiers)
+{
+    std::vector<INPUT> batch;
+    for (int bit = 3; bit >= 0; --bit) {
+        const uint8_t mask = uint8_t(1u << bit);
+        if (!(modifiers & mask))
+            continue;
+        const uint16_t vk = vkForModifier(mask);
+        if (!vk)
+            continue;
+        INPUT i{};
+        i.type       = INPUT_KEYBOARD;
+        i.ki.wVk     = vk;
+        i.ki.wScan   = uint16_t(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+        i.ki.dwFlags = KEYEVENTF_KEYUP;
+        batch.push_back(i);
+    }
+    return sendInputs(batch);
+}
+
+bool InputSimulator::isButtonDown(MouseBtn b)
+{
+    int key = 0;
+    switch (b) {
+        case BtnLeft:   key = VK_LBUTTON;  break;
+        case BtnRight:  key = VK_RBUTTON;  break;
+        case BtnMiddle: key = VK_MBUTTON;  break;
+        case BtnX1:     key = VK_XBUTTON1; break;
+        case BtnX2:     key = VK_XBUTTON2; break;
+        default:        return false;
+    }
+    return (GetAsyncKeyState(key) & 0x8000) != 0;
+}
+
+bool InputSimulator::cursorPos(int& x, int& y)
+{
+    POINT p{};
+    if (!GetCursorPos(&p))
+        return false;
+    x = p.x;
+    y = p.y;
+    return true;
+}
+
+bool InputSimulator::setCursorPos(int x, int y)
+{
+    return SetCursorPos(x, y) != FALSE;
+}
+
 }  // namespace orbi::core

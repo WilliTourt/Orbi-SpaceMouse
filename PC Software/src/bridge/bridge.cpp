@@ -234,12 +234,9 @@ void ReadAxes(short axes[6])
     }
 
     for (int i = 0; i < 6; ++i) {
-        float v = s->axis[i];
-        if (v < -1.0f)
-            v = -1.0f;
-        if (v > 1.0f)
-            v = 1.0f;
-        axes[i] = static_cast<short>(v * g_gain);
+        const float value = s->axis[i] * g_gain;
+        axes[i] = std::isfinite(value)
+            ? static_cast<short>(std::clamp(value, -32768.0f, 32767.0f)) : 0;
     }
 
     // 自续：读完立刻告诉插件「还有新的」。

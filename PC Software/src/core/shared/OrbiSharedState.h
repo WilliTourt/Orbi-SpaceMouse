@@ -22,7 +22,7 @@ struct OrbiSharedState
     uint32_t seq      = 0;        // 每次 publish 递增，读者用来判断新数据
     uint32_t flags    = 0;        // bit0 = 已连接, bit1 = 输出已启用
 
-    float    axis[kMaxAxes] = {0};   // 归一化 -1..1：X Y Z Rx Ry Rz
+    float    axis[kMaxAxes] = {0};   // X Y Z Rx Ry Rz，±1 为标准满量程
     uint32_t buttons = 0;            // 8 位按键位图
     float    period  = 0.0f;         // 当前采样周期（秒）
     uint32_t rateHz  = 0;            // 上报频率
