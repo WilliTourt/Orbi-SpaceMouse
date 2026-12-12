@@ -127,6 +127,9 @@ class HID {
         bool begin(TransType type);
         bool end(TransType type);
 
+        // Must be called before forcing the download mode reset
+        void releaseUsb();
+
         // drop the current link and advertise, the old bond stays until a new host finishes encryption
         void disconnect();   // drop the current link, used by the watchdog
         void clearAllBonds(); // forget every paired host, the link drops too
@@ -187,6 +190,8 @@ class HID {
         bool _beginUsb(); // TODO
         bool _endBle();
         bool _endUsb(); // TODO
+
+
 
         static void _eventCallback(void *arg, esp_event_base_t base, int32_t id, void *data);
         static void _hostTask(void *param); // nimble_port_run(), (ATT, GATT, SM, GAP)

@@ -337,6 +337,13 @@ void CFGLink::_handleCmd(uint16_t conn_handle, const uint8_t *data, uint16_t len
             return;
         }
 
+        case Cmd::EnterDownload: {
+            _sendCmdResp(conn_handle, cmd, CmdResp::Ok);
+            ESP_LOGW(TAG, "PC REQUESTED ENTER DOWNLOAD, GOING TO REBOOT TO DOWNLOAD MODE!");
+            sys.enterUsbDownload();
+            return;
+        }
+
         default: {
             ESP_LOGW(TAG, "unknown command 0x%02x", (unsigned)data[0]);
             _sendCmdResp(conn_handle, cmd, CmdResp::UnknownCmd);

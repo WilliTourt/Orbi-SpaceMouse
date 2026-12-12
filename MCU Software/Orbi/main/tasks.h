@@ -35,7 +35,8 @@ enum class KeyEvent : uint8_t {
     None,
     Key1_Press, Key1_Click, Key1_Double, Key1_Long,
     Key2_Press, Key2_Click, Key2_Double, Key2_Long,
-    Both_Long   // both keys held together, enters pairing
+    Both_Long,  // both keys held together, enters pairing
+    Both_Download // both keys held even longer, reboots into usb download mode
 };
 
 enum class JoystickEvent : uint8_t {

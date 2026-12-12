@@ -69,6 +69,9 @@ class Sys {
         void applyUserConfig();      // push the current config into the drivers
         bool requestRecalibration(); // false when the device is busy
         void openPairingWindow(uint16_t seconds);
+
+        // hard reboot, the usb port works as a flashing port again
+        void enterUsbDownload();
         uint8_t pairingSecondsLeft() const;
         // report period the hid loop is currently using, read only for the PC
         uint16_t reportPeriodMs() const { return _hid_period_ms; }
@@ -194,7 +197,7 @@ class Sys {
         static constexpr uint8_t  LED_LOW_BATTERY_PERCENT = 20;
         static constexpr uint32_t LED_CHARGING_IDLE_MS    = 10000;
         static constexpr uint32_t KEY_BOTH_HOLD_MS        = 4000;
-
+        static constexpr uint32_t KEY_BOTH_DOWNLOAD_MS    = 8000; // Both key hold for this long to reboot and download
 
         /********************************************************************/
 };

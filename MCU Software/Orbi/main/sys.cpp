@@ -8,6 +8,7 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "soc/rtc_cntl_reg.h"
 
 #if ORBI_DEBUGGING
 static const char *TAG = "SYS";
@@ -216,6 +217,18 @@ bool Sys::requestRecalibration() {
     return true;
 }
 
+void Sys::enterUsbDownload() {
+    // TODO: tinyusb must let go of the usb phy first
+    // https://github.com/espressif/arduino-esp32/issues/10204
+    _hid.releaseUsb();
+
+    REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    SYS_W("USB DOWNLOAD MODE FORCED, RESTARTING...");
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+    esp_restart();
+}
+
 void Sys::openPairingWindow(uint16_t seconds) {
     if (seconds == 0) seconds = 60;
 
@@ -362,6 +375,11 @@ void Sys::sysLoop() {
                             if (_hid_task) xTaskNotify(_hid_task, HID_BIT_KEY2_LONG, eSetBits);
                             break;
 
+                        case tasks::KeyEvent::Both_Download:
+                            SYS_W("BOTH KEY HELD FOR LONG TIME, GOING TO REBOOT TO DOWNLOAD MODE!");
+                            enterUsbDownload();
+                            break;
+
                         case tasks::KeyEvent::Both_Long:
                             SYS_I("received KeyEvent::Both_Long, entering pairing");
                             _hid.beginPairing((uint32_t)_cfg.get().pairing_window_s * 1000);
@@ -468,7 +486,7 @@ void Sys::keyLoop() {
 
     typedef tasks::KeyEvent tskKeyEvent;
 
-    // both keys held together for 4s enters pairing
+    // both keys held together for KEY_BOTH_HOLD_MS enters pairing
     uint32_t both_down_timestamp = 0;
     bool     both_triggered = false;
 
@@ -477,7 +495,15 @@ void Sys::keyLoop() {
         const uint32_t now = now_ms();
         if (_key1.isDown() && _key2.isDown()) {
             if (both_down_timestamp == 0) both_down_timestamp = now;
-            if (!both_triggered && (now - both_down_timestamp) >= KEY_BOTH_HOLD_MS) {
+
+            uint32_t delta = now - both_down_timestamp;
+            if (!both_triggered && delta >= KEY_BOTH_DOWNLOAD_MS) {
+                both_triggered = true;
+                Message combo = {};
+                combo.src = Message::Source::Key;
+                combo.event.key = tskKeyEvent::Both_Download;
+                post(combo);
+            } else if (!both_triggered && delta >= KEY_BOTH_HOLD_MS) {
                 both_triggered = true;
                 Message combo = {};
                 combo.src = Message::Source::Key;

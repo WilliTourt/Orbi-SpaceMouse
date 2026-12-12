@@ -58,7 +58,8 @@ class CFGLink {
             Recalibrate  = 0x04, // joystick must be at rest
             OpenPairing  = 0x05, // followed by u16 seconds
             ClearBonds   = 0x06, // forget every paired host
-            Reboot       = 0x07
+            Reboot       = 0x07,
+            EnterDownload = 0x08 // reboot into the rom usb download mode
         };
 
         enum class CmdResp : uint8_t {

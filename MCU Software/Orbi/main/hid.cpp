@@ -68,6 +68,12 @@ HID::HID(const UserConfig *cfg) : _cfg(cfg) {
              SERIAL_NUMBER_PREFIX, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
+void HID::releaseUsb() {
+    // TODO
+}
+
+
+
 bool HID::begin(TransType type) {
     bool ok = false;
     switch (type) {
@@ -402,6 +408,8 @@ bool HID::_endBle() {
 }
 
 bool HID::_endUsb() { return false; }
+
+
 
 
 
