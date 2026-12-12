@@ -106,6 +106,28 @@
  * 
 *********************************************************************************************************************************/
 
+/*** USB HID Note *******************************************************************************************************************
+ * 
+ * Descriptor sturcture:
+ * 
+ * Device Descriptor (VID/PID, VER, some serial numbers) ->
+ * Config Descriptor (total length, interface num, pwr)->
+ * Interface Descriptor (no., endpoint num, type...) ->
+ * Endpoint Descriptor (I/O op and address, trans type, max bytes per pack, I/O interval...) ->
+ * (HID Descriptor) Report Descriptor (...so fuxking various)
+ * 
+ * https://www.usb.org/sites/default/files/hid1_11.pdf
+ * https://www.usb.org/sites/default/files/hut1_7.pdf
+ * 
+ * Each depcriptor has about:
+ *  - length
+ *  - type
+ *  - data
+ * 
+*********************************************************************************************************************************/
+
+
+
 class HID {
     public:
         // which cccd the host just wrote
