@@ -487,8 +487,10 @@ void Sys::keyLoop() {
     typedef tasks::KeyEvent tskKeyEvent;
 
     // both keys held together for KEY_BOTH_HOLD_MS enters pairing
+    // KEY_BOTH_DOWNLOAD_MS for download mode
     uint32_t both_down_timestamp = 0;
-    bool     both_triggered = false;
+    bool     pairing_fired = false;
+    bool     download_fired = false;
 
     for (;;) {
 
@@ -496,15 +498,16 @@ void Sys::keyLoop() {
         if (_key1.isDown() && _key2.isDown()) {
             if (both_down_timestamp == 0) both_down_timestamp = now;
 
-            uint32_t delta = now - both_down_timestamp;
-            if (!both_triggered && delta >= KEY_BOTH_DOWNLOAD_MS) {
-                both_triggered = true;
+            const uint32_t delta = now - both_down_timestamp;
+
+            if (!download_fired && delta >= KEY_BOTH_DOWNLOAD_MS) {
+                download_fired = true;
                 Message combo = {};
                 combo.src = Message::Source::Key;
                 combo.event.key = tskKeyEvent::Both_Download;
                 post(combo);
-            } else if (!both_triggered && delta >= KEY_BOTH_HOLD_MS) {
-                both_triggered = true;
+            } else if (!pairing_fired && delta >= KEY_BOTH_HOLD_MS) {
+                pairing_fired = true;
                 Message combo = {};
                 combo.src = Message::Source::Key;
                 combo.event.key = tskKeyEvent::Both_Long;
@@ -512,7 +515,8 @@ void Sys::keyLoop() {
             }
         } else {
             both_down_timestamp = 0;
-            both_triggered = false;
+            pairing_fired = false;
+            download_fired = false;
         }
 
         for (int i = 0; i < 2; i++) {
