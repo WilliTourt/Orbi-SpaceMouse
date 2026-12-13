@@ -128,6 +128,46 @@
 
 
 
+/*** Report map is shared by the BLE and USB transports *************************/
+
+namespace hid_report {
+
+constexpr uint8_t REPORT_MAP[] = {
+            0x05, 0x01,                         // Usage Page (Generic Desktop)
+            0x09, 0x08,                         // Usage (Multi-axis Controller)
+            0xA1, 0x01,                         // Collection (Application)
+
+            // 6-axis
+            0x85, 0x01,                         // Report ID (1)
+            0x16, 0xA2, 0xFE,                   // Logical Minimum (-350)
+            0x26, 0x5E, 0x01,                   // Logical Maximum (350)
+            0x09, 0x30, 0x09, 0x31, 0x09, 0x32, // X Y Z
+            0x09, 0x33, 0x09, 0x34, 0x09, 0x35, // Rx Ry Rz
+            0x75, 0x10,                         // Report Size (16)
+            0x95, 0x06,                         // Report Count (6)
+            0x81, 0x02,                         // Input (Data is Var, Abs)
+
+            // buttons
+            0x05, 0x09,                         // Usage Page (Button)
+            0x19, 0x01,                         // Usage Minimum (1)
+            0x29, 0x08,                         // Usage Maximum (8)
+            0x15, 0x00,                         // Logical Minimum (0)
+            0x25, 0x01,                         // Logical Maximum (1)
+            0x75, 0x01,                         // Report Size (1)
+            0x95, 0x08,                         // Report Count (8), but 2 bits from MSB are resserved
+            0x81, 0x02,                         // Input (Data is Var, Abs)
+
+            0xC0                                // End Collection
+        };
+
+constexpr uint16_t REPORT_MAP_SIZE = static_cast<uint16_t>(sizeof(REPORT_MAP));
+
+}
+
+/********************************************************************************/
+
+
+
 class HID {
     public:
         // which cccd the host just wrote
@@ -197,11 +237,6 @@ class HID {
         static constexpr uint16_t BLE_FAST_SUPERVISION_TIMEOUT = 400;
 
         static constexpr const char* ADVERTISING_NAME  = "Orbi SpaceMouse";
-        static constexpr const char* DEVICE_NAME       = "Orbi SpaceMouse";
-        static constexpr const char* MANUFACTURER_NAME = "WilliTourt";
-        static constexpr uint16_t    VENDOR_ID         = 0x1209;
-        static constexpr uint16_t    PRODUCT_ID        = 0x3D01;
-        static constexpr uint16_t    VERSION           = 0x0100;     // 1.0.0
 
         // built from the bluetooth mac at runtime, unique per chip
         static constexpr char     SERIAL_NUMBER_PREFIX[] = "ORBI";
@@ -259,34 +294,6 @@ class HID {
                                     // every key: single, double, and long press from MSB to LSB
         } _report = {};
         uint8_t _report_buf[13] = {};
-
-        static constexpr uint8_t REPORT_MAP[] = {
-            0x05, 0x01,                         // Usage Page (Generic Desktop)
-            0x09, 0x08,                         // Usage (Multi-axis Controller)
-            0xA1, 0x01,                         // Collection (Application)
-
-            // 6-axis
-            0x85, 0x01,                         // Report ID (1)
-            0x16, 0xA2, 0xFE,                   // Logical Minimum (-350)
-            0x26, 0x5E, 0x01,                   // Logical Maximum (350)
-            0x09, 0x30, 0x09, 0x31, 0x09, 0x32, // X Y Z
-            0x09, 0x33, 0x09, 0x34, 0x09, 0x35, // Rx Ry Rz
-            0x75, 0x10,                         // Report Size (16)
-            0x95, 0x06,                         // Report Count (6)
-            0x81, 0x02,                         // Input (Data is Var, Abs)
-
-            // buttons
-            0x05, 0x09,                         // Usage Page (Button)
-            0x19, 0x01,                         // Usage Minimum (1)
-            0x29, 0x08,                         // Usage Maximum (8)
-            0x15, 0x00,                         // Logical Minimum (0)
-            0x25, 0x01,                         // Logical Maximum (1)
-            0x75, 0x01,                         // Report Size (1)
-            0x95, 0x08,                         // Report Count (8), but 2 bits from MSB are resserved
-            0x81, 0x02,                         // Input (Data is Var, Abs)
-
-            0xC0                                // End Collection
-        };
 
         static esp_hid_raw_report_map_t REPORT_MAPS;
 };

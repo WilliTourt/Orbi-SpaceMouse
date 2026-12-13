@@ -59,6 +59,16 @@ constexpr uint8_t CFG_PIN_AXP_IRQ = 8;
 
 /**********************************************************************/
 
+/*** HID **********************************************************/
+
+constexpr const char* CFG_DEFAULT_DEVICE_NAME = "Orbi SpaceMouse";
+constexpr const char* CFG_MANUFACTURER_NAME   = "WilliTourt";
+constexpr uint16_t    CFG_VENDOR_ID           = 0x1209;
+constexpr uint16_t    CFG_PRODUCT_ID          = 0x3D01;
+constexpr uint16_t    CFG_HID_PRODUCT_VERSION = 0x0110; // 1.1.0
+
+/**********************************************************************/
+
 /*** Runtime Config ***************************************************/
 
 // Everything below is what the PC-side app is allowed to change at runtime.

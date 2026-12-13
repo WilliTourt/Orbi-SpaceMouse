@@ -54,13 +54,13 @@ extern "C" void HID_onEncryptionFailed(void) {
 
 HID *HID::_inst = nullptr;
 esp_hid_raw_report_map_t HID::REPORT_MAPS = {
-    HID::REPORT_MAP,
-    static_cast<uint16_t>(sizeof(HID::REPORT_MAP))
+    hid_report::REPORT_MAP,
+    hid_report::REPORT_MAP_SIZE
 };
 
 HID::HID(const UserConfig *cfg) : _cfg(cfg) {
     _inst = this;
-    REPORT_MAPS = { REPORT_MAP, sizeof(REPORT_MAP) };
+    REPORT_MAPS = { hid_report::REPORT_MAP, hid_report::REPORT_MAP_SIZE };
 
     uint8_t mac[6] = {};
     esp_read_mac(mac, ESP_MAC_BT);
@@ -134,13 +134,13 @@ bool HID::_beginBle() {
 
     esp_hid_device_config_t cfg = {};
     cfg.device_name = device_name;
-    cfg.manufacturer_name = MANUFACTURER_NAME;
-    cfg.product_id = PRODUCT_ID;
+    cfg.manufacturer_name = CFG_MANUFACTURER_NAME;
+    cfg.product_id = CFG_PRODUCT_ID;
     cfg.report_maps = &REPORT_MAPS;
     cfg.report_maps_len = 1;
     cfg.serial_number = _serial_number;
-    cfg.vendor_id = VENDOR_ID;
-    cfg.version = VERSION;
+    cfg.vendor_id = CFG_VENDOR_ID;
+    cfg.version = CFG_HID_PRODUCT_VERSION;
     
     err = esp_hidd_dev_init(&cfg, ESP_HID_TRANSPORT_BLE, _eventCallback, &_dev); // write GATT database, register all services
     if (err != ESP_OK) return false;
