@@ -154,6 +154,15 @@ constexpr uint8_t REPORT_MAP[] = {
             0x95, 0x08,                         // Report Count (8), but 2 bits from MSB are resserved
             0x81, 0x02,                         // Input (Data is Var, Abs)
 
+            0x85, 0x02,                         // Report ID (2)
+            0x06, 0x00, 0xFF,                   // Usage Page (0xFF00) custom
+            0x09, 0x01,                         // Usage (1)
+            0x15, 0x00,                         // Logical Minimum (0)
+            0x25, 0xFF,                         // Logical Maximum (255)
+            0x75, 0x08,                         // Report Size (8)
+            0x95, 0x3F,                         // Report Count (63), 64 with the report id fits CFG_TUD_HID_EP_BUFSIZE
+            0xB1, 0x02,                         // Feature
+
             0xC0                                // End Collection
         };
 

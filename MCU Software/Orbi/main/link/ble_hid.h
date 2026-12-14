@@ -72,6 +72,7 @@ class BleHid {
 
         esp_hidd_dev_t *_dev = nullptr;
 
+        bool _ended               = false; // set by end(), stops advertising and refuses links
         bool _connected           = false; // something is connected, but nothing is usable
         bool _conn_encrypted      = false; // has paired and encrypted with host
         bool _input_subscribed    = false; // host wrote the report cccd, we may send now
@@ -87,6 +88,7 @@ class BleHid {
         ble_addr_t _window_blocked[4] = {};   // when PC app request a pairing window, we block themselves
         uint8_t    _window_blocked_count = 0; // for now we have just one max count
         esp_timer_handle_t _adv_timer = nullptr; // quiet gap before advertising again
+        
         // set by clearAllBonds: the host still has old keys and would retry
         // forever, so disable adv until the user opens a pairing window
         bool _adv_suppressed = false;

@@ -75,7 +75,7 @@ bool Joystick::calibrate() {
     }
 
     if (!quiet) {
-        ESP_LOGW(TAG, "calib failed, joystick not stable");
+        ESP_LOGE(TAG, "calib failed, joystick not stable");
         return false;
     }
 
@@ -93,7 +93,7 @@ bool Joystick::calibrate() {
 
     if (_motion.getZeroRecordStatus() != Motion::ZeroRecordStatus::Done) {
         // the stick never steady, the bias is still valid but the zero not changed
-        ESP_LOGW(TAG, "calib: zero not captured, stick not steady");
+        ESP_LOGE(TAG, "calib: zero not captured, stick not steady");
     }
 
     _pose = _motion.getPose();

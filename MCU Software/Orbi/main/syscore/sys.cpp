@@ -2,7 +2,7 @@
 
 #include "ble_hid.h"
 #include "usb_hid.h"
-#include "cfg_link.h"
+#include "cfg_ble.h"
 
 #include <cmath>
 
@@ -225,6 +225,8 @@ void Sys::enterUsbDownload() {
     // TODO: tinyusb must let go of the usb phy first
     // https://github.com/espressif/arduino-esp32/issues/10204
     UsbHid::instance().end();
+    _led.setStatusEffect(Led::SysStatusEffect::Off);
+    _led.update();
 
     REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
     SYS_W("USB DOWNLOAD MODE FORCED, RESTARTING...");
@@ -466,7 +468,7 @@ void Sys::sysLoop() {
             }
         }
 
-        CFGLink::instance().update();
+        CfgBle::instance().update();
 
         // the board led follows the config and lights up only when
         // the device is actually working
@@ -696,9 +698,9 @@ void Sys::hidLoop() {
                 if (notif_bits & (1u << bit)) _hid.setButton(bit, true);
             }
 
-            // both transports can run side by side
             if ((notif_bits & HID_BIT_USE_USB) && _hid.getTransType() != HID::TransType::Usb) {
                 if (_hid.begin(HID::TransType::Usb)) {
+                    BleHid::instance().end();
                     SYS_I("reports now go over usb");
                 } else {
                     SYS_E("usb transport not available, staying on ble");
@@ -706,6 +708,7 @@ void Sys::hidLoop() {
             }
             if ((notif_bits & HID_BIT_USE_BLE) && _hid.getTransType() == HID::TransType::Usb) {
                 _hid.end(HID::TransType::Usb);
+                _hid.begin(HID::TransType::Ble);
             }
         }
 

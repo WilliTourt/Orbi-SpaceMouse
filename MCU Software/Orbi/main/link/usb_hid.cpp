@@ -1,5 +1,7 @@
 #include "usb_hid.h"
 
+#include "cfg_usb.h"
+
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 #include "tusb.h"
@@ -62,17 +64,20 @@ extern "C" uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance) {
     return hid_report::REPORT_MAP;
 }
 
-extern "C" uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id,
+// invokes when host GET_REPORT
+extern "C" uint16_t tud_hid_get_report_cb(uint8_t, uint8_t report_id,
                                           hid_report_type_t report_type,
                                           uint8_t *buffer, uint16_t requested_len) {
-    (void)instance; (void)report_id; (void)report_type; (void)buffer; (void)requested_len;
-    return 0;
+    if (report_id != CfgUsb::REPORT_ID || report_type != HID_REPORT_TYPE_FEATURE) return 0;
+    return CfgUsb::instance().send(buffer, requested_len);
 }
 
-extern "C" void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
+// invokes when host SET_REPORT
+extern "C" void tud_hid_set_report_cb(uint8_t, uint8_t report_id,
                                       hid_report_type_t report_type,
                                       uint8_t const *buffer, uint16_t buffer_size) {
-    (void)instance; (void)report_id; (void)report_type; (void)buffer; (void)buffer_size;
+    if (report_id != CfgUsb::REPORT_ID || report_type != HID_REPORT_TYPE_FEATURE) return;
+    CfgUsb::instance().receive(buffer, buffer_size);
 }
 
 // esp_tinyusb owns tud_mount_cb and tud_umount_cb, the driver reports the same

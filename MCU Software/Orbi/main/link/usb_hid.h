@@ -44,7 +44,7 @@ class UsbHid {
                 const char* language     = LANGUAGE_ENGLISH;
                 const char* manufacturer = CFG_MANUFACTURER_NAME;
                 const char* product      = CFG_PRODUCT_NAME;
-                const char* serial       = nullptr;
+                const char* serial       = nullptr; // will be MAC
             } string_desc;
 
             struct __attribute__((packed)) ConfigDesc { // _configuration_bundle[0]
@@ -71,13 +71,13 @@ class UsbHid {
             } interface_desc;
 
             struct __attribute__((packed)) HidDesc { // _configuration_bundle[18]
-                uint8_t  bLength              = 0x09;
-                uint8_t  bDescriptorType      = 0x21; // hid
-                uint16_t bcdHID               = 0x0111;
-                uint8_t  bCountryCode         = 0x00;
-                uint8_t  bNumDescriptors      = 0x01;
+                uint8_t  bLength               = 0x09;
+                uint8_t  bDescriptorType       = 0x21; // hid
+                uint16_t bcdHID                = 0x0111;
+                uint8_t  bCountryCode          = 0x00;
+                uint8_t  bNumDescriptors       = 0x01;
                 uint8_t  bDescriptorTypeReport = 0x22; // report
-                uint16_t wDescriptorLength    = hid_report::REPORT_MAP_SIZE;
+                uint16_t wDescriptorLength     = hid_report::REPORT_MAP_SIZE;
             } hid_desc;
 
             struct __attribute__((packed)) EndpointDesc { // _configuration_bundle[27]

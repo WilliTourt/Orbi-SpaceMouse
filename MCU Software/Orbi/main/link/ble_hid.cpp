@@ -1,6 +1,6 @@
 #include "ble_hid.h"
 
-#include "cfg_link.h"
+#include "cfg_ble.h"
 #include "esp_hid_gap.h"
 #include "hid.h"
 
@@ -57,6 +57,14 @@ BleHid &BleHid::instance() {
 }
 
 bool BleHid::begin(const UserConfig *cfg) {
+    if (_dev != nullptr) {
+        // just paused by end(), already initialized tge stack
+        _ended = false;
+        _adv_suppressed = false;
+        esp_hid_ble_gap_adv_start();
+        return true;
+    }
+
     esp_err_t err = ESP_OK;
 
     REPORT_MAPS = { hid_report::REPORT_MAP, hid_report::REPORT_MAP_SIZE };
@@ -118,8 +126,8 @@ bool BleHid::begin(const UserConfig *cfg) {
     err = esp_hidd_dev_battery_set(_dev, _battery);
     if (err != ESP_OK) return false;
 
-    if (!CFGLink::instance().registerService()) ESP_LOGE(TAG, "cfg service registration failed");
-    CFGLink::instance().begin();
+    if (!CfgBle::instance().registerService()) ESP_LOGE(TAG, "cfg service registration failed");
+    CfgBle::instance().begin();
 
     // let the config blob travel in one packet where the host allows it
     ble_att_set_preferred_mtu(244 + 3);
@@ -134,13 +142,10 @@ bool BleHid::begin(const UserConfig *cfg) {
 bool BleHid::end() {
     if (!_dev) return false;
 
-    _connected = false;
-
-    esp_hidd_dev_deinit(_dev);
-    _dev = nullptr;
-
-    nimble_port_stop();
-    esp_hid_gap_deinit();
+    _ended = true;
+    if (_adv_timer != nullptr) esp_timer_stop(_adv_timer);
+    ble_gap_adv_stop();
+    disconnect();
     return true;
 }
 
@@ -217,6 +222,8 @@ void BleHid::onSubscribed(Cccd which, bool enabled) {
 
 bool BleHid::onGapConnect(uint16_t conn_handle) {
     BleHid &self = instance();
+
+    if (self._ended) return false;
 
     self._conn_handle = conn_handle;
 
@@ -349,6 +356,7 @@ void BleHid::disconnect() {
 
 void BleHid::beginPairing(uint32_t window_ms) {
     ESP_LOGI(TAG, "pairing window open");
+    _ended = false;
     _pairing_window = true;
     _adv_suppressed = false;
     _pairing_deadline_ms = (uint32_t)(esp_timer_get_time() / 1000) + window_ms;
@@ -403,11 +411,12 @@ void BleHid::_eventCallback(void *, esp_event_base_t, int32_t id, void *) {
             self._input_subscribed = false;
             self._battery_subscribed = false;
 
+            if (self._ended) break; // parked by end(), stays quiet until begin
+
             // a host that keeps retrying would make windows flicker between
-            // connected and not connected, so stay silent for a moment
-            if (self._adv_suppressed) {
-                break; // stays quiet until beginPairing
-            }
+            // connected and not connected, so stay silent for a moment TODO
+            if (self._adv_suppressed) break; // stays quiet until beginPairing
+
             if (self._refused_peer && self._adv_timer != nullptr) {
                 self._refused_peer = false;
                 esp_timer_stop(self._adv_timer);
