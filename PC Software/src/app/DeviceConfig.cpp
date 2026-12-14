@@ -44,6 +44,9 @@ void setDeviceStatus(QLabel* badge, const QString& text, const char* state)
 #include <condition_variable>
 #include <thread>
 #include "DeviceConfig.h"
+#include "device/HidDevice.h"
+#include <windows.h>
+#include <hidsdi.h>
 #include <QSettings>
 #include <QElapsedTimer>
 #include <QtMath>
@@ -122,6 +125,7 @@ struct Inbox {
     }
 };
 struct Result { QString error,id; QByteArray config,status; };
+constexpr int enterDownloadOpcode = 0x08;
 constexpr int legacyStatusSize = 16;
 constexpr int batteryStatusEnd = 22;
 
@@ -149,6 +153,13 @@ QString readDisString(const GattDeviceService& service, const winrt::guid& uuid)
 
 DeviceDisValues readDeviceInformation(QString id){
     try {
+        if (id.startsWith("usb:")) {
+            for (const auto& device : orbi::core::enumerateHidDevices()) {
+                if (device.isOrbiUsb() && QString::fromStdString(device.path) == id.mid(4))
+                    return {QString::fromStdString(device.serial), {}};
+            }
+            return {};
+        }
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
         auto service=gattResult(GattDeviceService::FromIdAsync(id.toStdWString()));
@@ -167,11 +178,120 @@ DeviceDisValues readDeviceInformation(QString id){
     return {};
 }
 using Edits = QMap<int,QByteArray>;
+
+QByteArray usbRequest(HANDLE handle, const QByteArray& payload, quint8 expected)
+{
+    QByteArray report(64, '\0');
+    report[0] = 2;
+    report.replace(1, payload.size(), payload);
+    require(HidD_SetFeature(handle, report.data(), 64), "USB 配置请求发送失败");
+    report.fill('\0');
+    report[0] = 2;
+    require(HidD_GetFeature(handle, report.data(), 64), "USB 配置应答读取失败");
+    require(report[0] == 2, "USB 配置应答报告编号错误");
+    if (quint8(report[1]) == 0x8f)
+        throw QString("设备拒绝 USB 请求，原因码 %1").arg(quint8(report[2]));
+    require(quint8(report[1]) == expected, "USB 配置应答类型错误");
+    return report.mid(2);
+}
+
+winrt::handle openUsbConfig(const QString& id)
+{
+    const auto path = id.mid(4).toStdWString();
+    const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    require(handle != INVALID_HANDLE_VALUE, "无法打开 USB 配置接口");
+    winrt::handle device(handle);
+    PHIDP_PREPARSED_DATA data = nullptr;
+    require(HidD_GetPreparsedData(device.get(), &data), "无法读取 USB HID 描述符");
+    HIDP_CAPS caps{};
+    const auto status = HidP_GetCaps(data, &caps);
+    HidD_FreePreparsedData(data);
+    require(status == HIDP_STATUS_SUCCESS && caps.FeatureReportByteLength == 64,
+            "当前 USB 固件未提供配置报告");
+    return device;
+}
+
+std::mutex usbTransaction;
+
+QByteArray usbStatus(HANDLE handle)
+{
+    return usbRequest(handle, QByteArray(1, 4), 0x83).left(32);
+}
+
+void checkUsbAck(HANDLE handle, const QByteArray& request, quint8 opcode)
+{
+    const auto ack = usbRequest(handle, request, 0x82);
+    require(quint8(ack[0]) == opcode, "USB 命令应答编号错误");
+    require(ack[1] == 0, QString("设备拒绝操作，结果码 %1").arg(quint8(ack[1])));
+}
+
+void exchangeUsb(Result& result, const Edits& edits, const QByteArray& command)
+{
+    const std::lock_guard lock(usbTransaction);
+    const auto handle = openUsbConfig(result.id);
+    if (!command.isEmpty()) {
+        const quint8 opcode = quint8(command[0]);
+        checkUsbAck(handle.get(), QByteArray(1, 3) + command, opcode);
+        if (opcode == 7 || opcode == enterDownloadOpcode)
+            return;
+        if (opcode == 4) {
+            std::this_thread::sleep_for(1500ms);
+            const auto deadline = std::chrono::steady_clock::now() + 60s;
+            for (;;) {
+                const auto status = usbStatus(handle.get());
+                const auto state = quint8(status[3]);
+                require(state != 6, "设备标定失败，请保持摇杆静止后重试");
+                if ((state == 4 || state == 5) && (quint8(status[6]) & 8))
+                    break;
+                require(std::chrono::steady_clock::now() < deadline, "等待标定完成超时");
+                std::this_thread::sleep_for(1s);
+            }
+        }
+    }
+    const auto read = [&] {
+        QByteArray blob;
+        for (quint16 offset : {0, 60}) {
+            QByteArray request(3, 0);
+            request[0] = 1;
+            qToLittleEndian(offset, request.data() + 1);
+            const auto reply = usbRequest(handle.get(), request, 0x81);
+            require(qFromLittleEndian<quint16>(reply.constData()) == offset, "USB 配置分片偏移错误");
+            blob += reply.mid(2, 60);
+        }
+        require(blob.startsWith("ORBI") && qFromLittleEndian<quint16>(blob.constData() + 4) == 1 &&
+                qFromLittleEndian<quint16>(blob.constData() + 6) == 108, "不支持的配置协议或长度");
+        require(crc(blob) == qFromLittleEndian<quint16>(blob.constData() + 118), "配置 CRC 校验失败");
+        return blob;
+    };
+    result.config = read();
+    if (!edits.isEmpty()) {
+        auto updated = result.config;
+        for (auto it = edits.cbegin(); it != edits.cend(); ++it)
+            updated.replace(10 + it.key(), it.value().size(), it.value());
+        qToLittleEndian<quint16>(crc(updated), updated.data() + 118);
+        for (quint16 offset : {0, 60}) {
+            QByteArray request(3, 0);
+            request[0] = 2;
+            qToLittleEndian(offset, request.data() + 1);
+            checkUsbAck(handle.get(), request + updated.mid(offset, 60), 2);
+        }
+        result.config = read();
+        require(result.config == updated, "设备读回配置与写入内容不一致");
+    }
+    result.status = usbStatus(handle.get());
+}
+
 Result exchange(QString previousId, Edits edits, QByteArray command){
     static std::mutex transaction;
     std::lock_guard serialize(transaction);
     Result r;
     try {
+        if (previousId.startsWith("usb:")) {
+            r.id = previousId;
+            exchangeUsb(r, edits, command);
+            return r;
+        }
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
         auto devices=gattResult(DeviceInformation::FindAllAsync(GattDeviceService::GetDeviceSelectorFromUuid(uuid(1))));
@@ -230,7 +350,7 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
             inbox->begin(opcode);
             write(cmd,command);
             inbox->wait();
-            if(opcode==5 || opcode==6 || opcode==7) return r;
+            if(opcode==5 || opcode==6 || opcode==7 || opcode==enterDownloadOpcode) return r;
             if(opcode==4){
                 // The command ACK starts calibration. The firmware publishes
                 // status once per second and saves coefficients before returning
@@ -318,7 +438,7 @@ void readDeviceBattery(QWidget* context,std::function<void(int,bool)> received){
                     auto states=config.Services().GetAt(0).GetCharacteristicsForUuidAsync(uuid(6)).get();
                     if(states.Status()==GattCommunicationStatus::Success && states.Characteristics().Size()){
                         auto snapshot=states.Characteristics().GetAt(0).ReadValueAsync(BluetoothCacheMode::Uncached).get();
-                        if(snapshot.Status()==GattCommunicationStatus::Success && snapshot.Value().Length()==16)
+                        if(snapshot.Status()==GattCommunicationStatus::Success && validStatusSize(snapshot.Value().Length()))
                             charging=(snapshot.Value().data()[6]&2)!=0;
                     }
                     return std::pair{percent,charging};
@@ -329,14 +449,14 @@ void readDeviceBattery(QWidget* context,std::function<void(int,bool)> received){
     }));
 }
 
-void readLightingConfig(QWidget* context, ConfigReceived received){
+void readLightingConfig(QWidget* context, const QString& deviceId, ConfigReceived received){
     auto* watcher=new QFutureWatcher<Result>(context);
     QObject::connect(watcher,&QFutureWatcher<Result>::finished,context,[watcher,received]{
         const Result result=watcher->result();
         watcher->deleteLater();
         received(result.error.isEmpty() ? DeviceSnapshot{result.config,result.status,result.id} : DeviceSnapshot{});
     });
-    watcher->setFuture(QtConcurrent::run(exchange,QString{},Edits{},QByteArray{}));
+    watcher->setFuture(QtConcurrent::run(exchange,deviceId,Edits{},QByteArray{}));
 }
 
 namespace {
@@ -361,6 +481,11 @@ QString signalStrength(const GattDeviceService& service){
 
 LinkStatus readStatus(QString id){
     try {
+        if (id.startsWith("usb:")) {
+            const std::lock_guard lock(usbTransaction);
+            const auto handle = openUsbConfig(id);
+            return {usbStatus(handle.get()), {}};
+        }
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
         auto service=GattDeviceService::FromIdAsync(id.toStdWString()).get();
@@ -741,7 +866,7 @@ public:
     auto* statusForm=form;
     form=page("维护");
     QList<QPushButton*> commands;
-    const QMap<int,QString> labels={{2,"恢复出厂配置"},{4,"重新标定"},{5,"打开配对窗口"},{6,"清除蓝牙绑定"},{7,"重启设备"}};
+    const QMap<int,QString> labels={{2,"恢复出厂配置"},{4,"重新标定"},{5,"打开配对窗口"},{6,"清除蓝牙绑定"},{7,"重启设备"},{enterDownloadOpcode,"进入下载模式"}};
     for(auto it=labels.cbegin();it!=labels.cend();++it){
         const QString label=it.value();
         auto* button=new HoverButton(label);
@@ -851,7 +976,9 @@ public:
         refresh->setEnabled(true);
         if(r.config.isEmpty()){
             stopSignalScan();signal->setText("—");signal->setToolTip({});
-            id.clear();save->setEnabled(false);
+            id=r.id;
+            signalCaption->setText(id.startsWith("usb:") ? "连接方式" : "蓝牙信号 (RSSI)");
+            save->setEnabled(false);
             for(auto* value:values)value->setText("—");
             for (auto* value : batteryValues) value->setText("—");
             for(auto* value:zeroValues)value->setText("—");
@@ -863,6 +990,14 @@ public:
         pairingClock->stop();pairingNotice->hide();
         if(id!=r.id){stopSignalScan();signal->setText("—");signal->setToolTip({});}
         id=r.id;
+        const bool usb = id.startsWith("usb:");
+        signalCaption->setText(usb ? "连接方式" : "蓝牙信号 (RSSI)");
+        if (usb)
+            signal->setText("USB");
+        for (auto* button : commands) {
+            const int opcode = button->property("opcode").toInt();
+            button->setEnabled(!usb || (opcode != 5 && opcode != 6));
+        }
         for(auto& f:fields){
             const auto draft=f.value();
             const bool edited=preserveDraft && !f.displayed.isEmpty() && draft!=f.displayed;
@@ -894,7 +1029,12 @@ public:
             }
             message->setText(r.error);return;
         }
-        if(r.config.isEmpty()){message->setText("设备已确认命令。重新连接后可读取配置。");return;}
+        if (r.config.isEmpty()) {
+            message->setText(pending == QByteArray(1, char(enterDownloadOpcode))
+                ? "设备已确认下载模式命令，将重启并断开当前连接。"
+                : "设备已确认命令。重新连接后可读取配置。");
+            return;
+        }
         retryEntryRead=false;
         const DeviceSnapshot snapshot{r.config,r.status,r.id};
         populate(snapshot);preserveDraft=false;received(snapshot);
@@ -933,7 +1073,7 @@ public:
     auto dirty=[this]{return std::any_of(fields.begin(),fields.end(),[](const Field& f){return f.value()!=f.displayed;});};
     QObject::connect(refresh,&QPushButton::clicked,this,[=,this]{
         if(save->isEnabled() && dirty() && StudioDialog::question(this,"读取设备配置","放弃尚未写入的修改？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-        retryEntryRead=false;preserveDraft=false;id.clear();run({},{});
+        retryEntryRead=false;preserveDraft=false;if (!id.startsWith("usb:")) id.clear();run({},{});
     });
     QObject::connect(save,&QPushButton::clicked,this,[=,this]{
         if(!lighting && name->text().toUtf8().size()>16){message->setText("设备名称最多为 16 个 UTF-8 字节。");return;}
@@ -946,8 +1086,11 @@ public:
     for(int i=0;i<commands.size();++i)QObject::connect(commands[i],&QPushButton::clicked,this,[=,this]{
         if(dirty()){message->setText("请先写入修改，或读取设备配置以放弃修改。");return;}
         const int opcode=commands[i]->property("opcode").toInt();
-        if(opcode==2 || opcode==6 || opcode==7){
-            if(StudioDialog::question(this,labels.value(opcode),"确认"+labels.value(opcode)+"？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        if(opcode==2 || opcode==6 || opcode==7 || opcode==enterDownloadOpcode){
+            const QString prompt = opcode == enterDownloadOpcode
+                ? QStringLiteral("设备将重启进入 USB 下载模式，并断开当前连接。确认继续？")
+                : QStringLiteral("确认%1？").arg(labels.value(opcode));
+            if(StudioDialog::question(this,labels.value(opcode),prompt,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         }
         QByteArray cmd(1,char(opcode));
         if(opcode==5){

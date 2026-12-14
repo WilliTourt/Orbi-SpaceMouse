@@ -592,9 +592,10 @@ MainWindow::MainWindow(QWidget* parent)
     goTo(0);
     qApp->installEventFilter(this);
     auto updateBattery=[this]{
-        if(!m_hasFrame)return;
-        readDeviceBattery(this,[this](int percent,bool charging){
-            if(!m_hasFrame)return;
+        if(!m_hasFrame || !m_usbDeviceId.isEmpty())return;
+        const int generation = m_lightGeneration;
+        readDeviceBattery(this,[this,generation](int percent,bool charging){
+            if(!m_hasFrame || generation != m_lightGeneration)return;
             m_battText->setText(percent<0 ? "电量 —" : QString("%1%").arg(percent));
             m_batteryIcon->setCharge(percent, charging);
             m_battText->parentWidget()->setToolTip(QString("电量 %1%2\n%3").arg(percent<0?"未知":QString("%1%").arg(percent),charging?" · 充电中":"",m_linkLabel->text()));
@@ -647,9 +648,15 @@ void MainWindow::connectDevice()
         return;
     }
 
+    m_usbDeviceId = info.isOrbiUsb() ? QStringLiteral("usb:") + QString::fromStdString(info.path) : QString{};
+    m_snapshot.id = m_usbDeviceId;
+    loadDeviceSnapshot(m_manageConfig, m_snapshot);
+    loadDeviceSnapshot(m_light, m_snapshot);
     m_dev.start(
-        [this](const oc::OrbiFrame& f) {
+        [this, usb = info.isOrbiUsb()](const oc::OrbiFrame& f) {
             std::lock_guard<std::mutex> lk(m_frameMutex);
+            if (usb && f.buttons != m_latest.buttons)
+                m_usbButtonChanges.push_back(f.buttons);
             m_latest   = f;
             m_hasFrame = true;
         },
@@ -657,7 +664,7 @@ void MainWindow::connectDevice()
             QMetaObject::invokeMethod(this, [this, ok] {
                 if (ok) {
                     syncLighting(++m_lightGeneration);
-                    setLinkStatus(true, QStringLiteral("已连接"));
+                    setLinkStatus(true, m_usbDeviceId.isEmpty() ? QStringLiteral("已连接") : QStringLiteral("USB 已连接"));
                     return;
                 }
                 ++m_lightGeneration;
@@ -669,6 +676,9 @@ void MainWindow::connectDevice()
                 m_previousKeys=0;
                 if(m_gl) m_gl->setLedColors({});
                 m_dev.close();
+                m_latest = {};
+                m_usbButtonChanges.clear();
+                m_usbDeviceId.clear();
                 m_hasFrame = false;
                 m_battText->setText("电量 —");
                 m_batteryIcon->setCharge(-1, false);
@@ -688,12 +698,14 @@ void MainWindow::connectDevice()
 void MainWindow::syncLighting(int generation)
 {
     if(generation!=m_lightGeneration)return;
-    readLightingConfig(this,[this,generation](const DeviceSnapshot& snapshot){
+    readLightingConfig(this,m_usbDeviceId,[this,generation](const DeviceSnapshot& snapshot){
         if(generation!=m_lightGeneration)return;
         if(snapshot.config.isEmpty()){
             QTimer::singleShot(5000,this,[this,generation]{syncLighting(generation);});
         } else {
             m_snapshot=snapshot;
+            if (!m_usbDeviceId.isEmpty() && snapshot.status.size() >= 7)
+                m_batteryIcon->setCharge(-1, (snapshot.status[6] & 2) != 0);
             updateDeviceTitle();
             loadDeviceSnapshot(m_manageConfig,snapshot);
             loadDeviceSnapshot(m_light,snapshot);
@@ -809,11 +821,13 @@ void MainWindow::onTick()
     }
 
     oc::OrbiFrame f;
+    std::vector<uint8_t> usbButtonChanges;
     bool has = false;
     {
         std::lock_guard<std::mutex> lk(m_frameMutex);
         if (m_hasFrame) {
             f   = m_latest;
+            usbButtonChanges.swap(m_usbButtonChanges);
             has = true;
         }
     }
@@ -854,7 +868,12 @@ void MainWindow::onTick()
 
         // 输出到系统（开关关着时内部直接返回）
         m_mapping.processAxes(m_axisOut, dt);
-        m_mapping.processButtons(f.buttons);
+        if (m_usbDeviceId.isEmpty()) {
+            m_mapping.processButtons(f.buttons);
+        } else {
+            for (uint8_t buttons : usbButtonChanges)
+                m_mapping.processButtons(buttons);
+        }
 
         // 同步给插件
         if (m_shared.isOpen()) {
@@ -862,6 +881,8 @@ void MainWindow::onTick()
             for (int i = 0; i < oc::OrbiFrame::kAxisCount; ++i)
                 s.axis[i] = m_axisOut[i];
             s.buttons = f.buttons;
+            for (uint8_t buttons : usbButtonChanges)
+                s.buttons |= buttons;
             s.period  = float(dt);
             s.rateHz  = m_lastRateHz;
             s.flags   = oc::FlagConnected | (m_mapping.enabled() ? oc::FlagOutputOn : 0u);

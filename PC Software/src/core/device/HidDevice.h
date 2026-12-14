@@ -29,6 +29,10 @@ struct HidDeviceInfo
     int         inputButtonCount = 0;
 
     bool isMultiAxis() const { return usagePage == 0x01 && usage == 0x08; }
+    bool isOrbiUsb() const {
+        return vid == 0x1209 && pid == 0x3D01 &&
+            instanceId.starts_with("HID\\VID_1209&PID_3D01");
+    }
 };
 
 // 枚举系统上所有 HID 接口。

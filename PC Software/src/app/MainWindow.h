@@ -104,6 +104,8 @@ private:
     DeviceSnapshot m_snapshot;
     QWidget* m_manageConfig=nullptr;
     int m_lightGeneration = 0;
+    QString m_usbDeviceId;
+    std::vector<uint8_t> m_usbButtonChanges;
     qint64 m_flashUntil = 0;
     quint8 m_previousKeys = 0;
     void onTick();

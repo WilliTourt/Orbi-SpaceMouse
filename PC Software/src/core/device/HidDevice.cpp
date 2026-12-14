@@ -125,8 +125,16 @@ std::vector<HidDeviceInfo> enumerateHidDevices()
 
 bool findMultiAxisDevice(HidDeviceInfo& out)
 {
-    for (auto& d : enumerateHidDevices()) {
-        if (d.isMultiAxis() && d.inputReportLength >= OrbiFrame::kMotionBytes) {
+    const auto devices = enumerateHidDevices();
+    for (const auto& d : devices) {
+        if (d.isOrbiUsb() && d.isMultiAxis() && d.product == "Orbi SpaceMouse" &&
+            d.inputReportLength == OrbiFrame::kPacketBytes) {
+            out = d;
+            return true;
+        }
+    }
+    for (const auto& d : devices) {
+        if (!d.isOrbiUsb() && d.isMultiAxis() && d.inputReportLength >= OrbiFrame::kMotionBytes) {
             out = d;
             return true;
         }
@@ -198,7 +206,7 @@ void HidDevice::readLoop()
         return;
     }
 
-    std::vector<uint8_t> buf(size_t(m_reportLen) + 8, 0);
+    std::vector<uint8_t> buf(size_t(m_reportLen), 0);
     OrbiFrame frame;
 
     bool receivedFrame = false;
@@ -229,7 +237,7 @@ void HidDevice::readLoop()
             }
         }
 
-        if (got < size_t(OrbiFrame::kMotionBytes))
+        if (!got)
             continue;
 
         // 单独的按键包（report id 3）：只更新按键，姿态沿用上一帧
