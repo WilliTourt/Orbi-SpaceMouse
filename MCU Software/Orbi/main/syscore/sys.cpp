@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "soc/rtc_cntl_reg.h"
+#include "esp_private/usb_phy.h"
 
 #if ORBI_DEBUGGING
 static const char *TAG = "SYS";
@@ -222,9 +223,19 @@ bool Sys::requestRecalibration() {
 }
 
 void Sys::enterUsbDownload() {
-    // TODO: tinyusb must let go of the usb phy first
+
     // https://github.com/espressif/arduino-esp32/issues/10204
     UsbHid::instance().end();
+
+    // tinyusb put the shared phy on the otg controller. the rom download mode
+    // uses usb-serial-jtag, reset phy back before resetting
+    // https://github.com/espressif/esp-idf/pull/15932
+    usb_phy_handle_t serial_phy = nullptr;
+    usb_phy_config_t serial_conf = {};
+    serial_conf.controller = USB_PHY_CTRL_SERIAL_JTAG;
+    serial_conf.target     = USB_PHY_TARGET_INT;
+    usb_new_phy(&serial_conf, &serial_phy);
+
     _led.setStatusEffect(Led::SysStatusEffect::Off);
     _led.update();
 
