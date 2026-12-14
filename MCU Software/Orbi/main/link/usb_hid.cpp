@@ -1,3 +1,4 @@
+#include "config.h"
 #include "usb_hid.h"
 
 #include "cfg_usb.h"
@@ -8,7 +9,19 @@
 
 #include "esp_log.h"
 
+#if ORBI_DEBUGGING
 static const char *TAG = "usb_hid";
+
+#define USB_I(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#define USB_W(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
+#define USB_E(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)
+#define USB_V(fmt, ...) ESP_LOGV(TAG, fmt, ##__VA_ARGS__)
+#else
+#define USB_I(fmt, ...) do {} while (0)
+#define USB_W(fmt, ...) do {} while (0)
+#define USB_E(fmt, ...) do {} while (0)
+#define USB_V(fmt, ...) do {} while (0)
+#endif
 
 static void _usbEvent(tinyusb_event_t *event, void *arg);
 
@@ -30,11 +43,11 @@ bool UsbHid::begin() {
 
     esp_err_t err = tinyusb_driver_install(&cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "tinyusb install failed: %s", esp_err_to_name(err));
+        USB_E("tinyusb install failed: %s", esp_err_to_name(err));
         return false;
     }
 
-    ESP_LOGI(TAG, "tinyusb installed, waiting for the host");
+    USB_I("tinyusb installed, waiting for the host");
     return true;
 }
 
@@ -50,7 +63,7 @@ bool UsbHid::sendReport(const uint8_t *data, uint16_t len) {
     static uint16_t sent = 0;
     if (sent < 3) {
         sent++;
-        ESP_LOGI(TAG, "report %u sent, ready=%d", (unsigned)sent, (int)tud_hid_ready());
+        USB_I("report %u sent, ready=%d", (unsigned)sent, (int)tud_hid_ready());
     }
 
     // report id 1, the host polls once per millisecond
@@ -87,18 +100,18 @@ static void _usbEvent(tinyusb_event_t *event, void *) {
 
     switch (event->id) {
         case TINYUSB_EVENT_ATTACHED:
-            ESP_LOGI(TAG, "host mounted the device");
+            USB_I("host mounted the device");
             self.notifyMounted(true);
             break;
         case TINYUSB_EVENT_DETACHED:
-            ESP_LOGW(TAG, "host released the device");
+            USB_W("host released the device");
             self.notifyMounted(false);
             break;
         case TINYUSB_EVENT_SUSPENDED:
-            ESP_LOGW(TAG, "bus suspended");
+            USB_W("bus suspended");
             break;
         case TINYUSB_EVENT_RESUMED:
-            ESP_LOGI(TAG, "bus resumed");
+            USB_I("bus resumed");
             break;
         default:
             break;

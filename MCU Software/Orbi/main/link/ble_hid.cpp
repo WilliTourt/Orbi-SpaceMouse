@@ -1,3 +1,4 @@
+#include "config.h"
 #include "ble_hid.h"
 
 #include "cfg_ble.h"
@@ -16,12 +17,24 @@
 #include "esp_mac.h"
 #include "esp_timer.h"
 
+#if ORBI_DEBUGGING
 static const char *TAG = "BLE_HID";
+
+#define BLE_I(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#define BLE_W(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
+#define BLE_E(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)
+#define BLE_V(fmt, ...) ESP_LOGV(TAG, fmt, ##__VA_ARGS__)
+#else
+#define BLE_I(fmt, ...) do {} while (0)
+#define BLE_W(fmt, ...) do {} while (0)
+#define BLE_E(fmt, ...) do {} while (0)
+#define BLE_V(fmt, ...) do {} while (0)
+#endif
 
 extern "C" void ble_store_config_init(void);
 
 extern "C" void HID_onConnectionEncrypted(void) {
-    ESP_LOGI(TAG, "connection encrypted");
+    BLE_I("connection encrypted");
     BleHid::onConnEncrypted();
 }
 
@@ -126,7 +139,7 @@ bool BleHid::begin(const UserConfig *cfg) {
     err = esp_hidd_dev_battery_set(_dev, _battery);
     if (err != ESP_OK) return false;
 
-    if (!CfgBle::instance().registerService()) ESP_LOGE(TAG, "cfg service registration failed");
+    if (!CfgBle::instance().registerService()) BLE_E("cfg service registration failed");
     CfgBle::instance().begin();
 
     // let the config blob travel in one packet where the host allows it
@@ -180,7 +193,7 @@ void BleHid::clearAllBonds() {
     }
 
     _refused_peer = false;
-    ESP_LOGI(TAG, "cleared %d bond(s)", count);
+    BLE_I("cleared %d bond(s)", count);
 
     _adv_suppressed = true;
     if (_adv_timer != nullptr) esp_timer_stop(_adv_timer);
@@ -192,7 +205,7 @@ void BleHid::clearAllBonds() {
 void BleHid::onEncryptionFailed() {
     BleHid &self = instance();
     ble_store_util_delete_peer(&self._last_peer);
-    ESP_LOGW(TAG, "encryption failed, dropped the old bond");
+    BLE_W("encryption failed, dropped the old bond");
 }
 
 void BleHid::_deleteOtherBonds(const ble_addr_t *bond_to_keep) const {
@@ -216,7 +229,7 @@ void BleHid::onSubscribed(Cccd which, bool enabled) {
     if (sub_flag == enabled) return;
 
     sub_flag = enabled;
-    ESP_LOGI(TAG, "host %s %s", enabled ? "subscribed to" : "gone",
+    BLE_I("host %s %s", enabled ? "subscribed to" : "gone",
              (which == Cccd::Input) ? "input report" : "battery");
 }
 
@@ -230,7 +243,7 @@ bool BleHid::onGapConnect(uint16_t conn_handle) {
     struct ble_gap_conn_desc desc;
     if (ble_gap_conn_find(conn_handle, &desc) == 0) {
         self._last_peer = desc.peer_id_addr;
-        ESP_LOGI(TAG, "link from %02x:%02x:%02x:%02x:%02x:%02x (id %d)",
+        BLE_I("link from %02x:%02x:%02x:%02x:%02x:%02x (id %d)",
                  desc.peer_id_addr.val[5], desc.peer_id_addr.val[4], desc.peer_id_addr.val[3],
                  desc.peer_id_addr.val[2], desc.peer_id_addr.val[1], desc.peer_id_addr.val[0],
                  desc.peer_id_addr.type);
@@ -251,7 +264,7 @@ bool BleHid::onGapConnect(uint16_t conn_handle) {
     // window, so aborting the window leaves the old host working.
     for (uint8_t i = 0; i < self._window_blocked_count; i++) {
         if (memcmp(&self._window_blocked[i], &desc.peer_id_addr, sizeof(ble_addr_t)) == 0) {
-            ESP_LOGI(TAG, "pairing window: refusing the bonded peer");
+            BLE_I("pairing window: refusing the bonded peer");
             return false;
         }
     }
@@ -281,9 +294,9 @@ void BleHid::applyFasterLink() {
         case 1: want = BLE_ITVL_RETRY;    break;   // 11.25 ms
         default:                                   // out of options
             if (granted > (uint16_t)(BLE_ITVL_RETRY * 125 / 100)) {
-                ESP_LOGW(TAG, "host kept the link at %ums, the fastest it allows", (unsigned)granted);
+                BLE_W("host kept the link at %ums, the fastest it allows", (unsigned)granted);
             } else {
-                ESP_LOGI(TAG, "link settled at %ums", (unsigned)granted);
+                BLE_I("link settled at %ums", (unsigned)granted);
             }
             _want_faster_link = false;
             return;
@@ -303,7 +316,7 @@ void BleHid::applyFasterLink() {
     faster.max_ce_len          = 0;
 
     const int rc = ble_gap_update_params(_conn_handle, &faster);
-    ESP_LOGI(TAG, "asked for %.2f ms interval (attempt %u), rc=%d",
+    BLE_I("asked for %.2f ms interval (attempt %u), rc=%d",
              (double)want * 1.25, (unsigned)_link_attempt, rc);
 
     _link_attempt++;
@@ -325,7 +338,7 @@ void BleHid::onGapEncrypted(uint16_t conn_handle) {
     if (ble_gap_conn_find(conn_handle, &link_desc) == 0) {
         // conn_itvl is in 1.25 ms units
         const uint32_t interval_us = (uint32_t)link_desc.conn_itvl * 1250;
-        ESP_LOGI(TAG, "link interval %ums (%u Hz max), latency %u, timeout %ums",
+        BLE_I("link interval %ums (%u Hz max), latency %u, timeout %ums",
                  (unsigned)(interval_us / 1000),
                  (unsigned)(1000000 / interval_us),
                  (unsigned)link_desc.conn_latency,
@@ -345,7 +358,7 @@ void BleHid::onGapEncrypted(uint16_t conn_handle) {
 
     self._deleteOtherBonds(&desc.peer_id_addr);
     self._pairing_window = false;
-    ESP_LOGI(TAG, "pairing done, other bonds dropped");
+    BLE_I("pairing done, other bonds dropped");
 }
 
 void BleHid::disconnect() {
@@ -355,7 +368,7 @@ void BleHid::disconnect() {
 }
 
 void BleHid::beginPairing(uint32_t window_ms) {
-    ESP_LOGI(TAG, "pairing window open");
+    BLE_I("pairing window open");
     _ended = false;
     _pairing_window = true;
     _adv_suppressed = false;
@@ -386,7 +399,7 @@ void BleHid::beginPairing(uint32_t window_ms) {
 }
 
 void BleHid::endPairing() {
-    ESP_LOGI(TAG, "pairing window closed");
+    BLE_I("pairing window closed");
     _pairing_window = false;
     _window_blocked_count = 0;
 }

@@ -1,3 +1,4 @@
+#include "config.h"
 #include "cfg_rw.h"
 
 #include <cstring>
@@ -14,7 +15,19 @@
 
 #include "sys.h"
 
+#if ORBI_DEBUGGING
 static const char *TAG = "CFG RW";
+
+#define CRW_I(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#define CRW_W(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
+#define CRW_E(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)
+#define CRW_V(fmt, ...) ESP_LOGV(TAG, fmt, ##__VA_ARGS__)
+#else
+#define CRW_I(fmt, ...) do {} while (0)
+#define CRW_W(fmt, ...) do {} while (0)
+#define CRW_E(fmt, ...) do {} while (0)
+#define CRW_V(fmt, ...) do {} while (0)
+#endif
 
 /*** Helpers ******************************************************************/
 
@@ -78,12 +91,12 @@ bool CfgRW::writeChunk(uint16_t offset, const uint8_t *data, uint16_t len, bool 
     complete = false;
 
     if ((uint32_t)offset + len > BLOB_LEN) {
-        ESP_LOGW(TAG, "chunk overflow, offset %u len %u", (unsigned)offset, (unsigned)len);
+        CRW_W("chunk overflow, offset %u len %u", (unsigned)offset, (unsigned)len);
         _rx_next = 0;
         return false;
     }
     if (offset != _rx_next) {
-        ESP_LOGW(TAG, "chunk out of order, %u expected %u", (unsigned)offset, (unsigned)_rx_next);
+        CRW_W("chunk out of order, %u expected %u", (unsigned)offset, (unsigned)_rx_next);
         _rx_next = 0;
         return false;
     }
@@ -103,21 +116,21 @@ bool CfgRW::_applyBlob() {
     std::memcpy(&incoming, _rx, sizeof(incoming));
 
     if (incoming.magic != BLOB_MAGIC) {
-        ESP_LOGW(TAG, "blob magic mismatch 0x%08x", (unsigned)incoming.magic);
+        CRW_W("blob magic mismatch 0x%08x", (unsigned)incoming.magic);
         return false;
     }
     if (incoming.protocol_ver != BLOB_PROTOCOL_V) {
-        ESP_LOGW(TAG, "blob proto %u, expected %u", (unsigned)incoming.protocol_ver, (unsigned)BLOB_PROTOCOL_V);
+        CRW_W("blob proto %u, expected %u", (unsigned)incoming.protocol_ver, (unsigned)BLOB_PROTOCOL_V);
         return false;
     }
     if (incoming.payload_len != sizeof(UserConfig)) {
-        ESP_LOGW(TAG, "blob payload %u, expected %u", (unsigned)incoming.payload_len, (unsigned)sizeof(UserConfig));
+        CRW_W("blob payload %u, expected %u", (unsigned)incoming.payload_len, (unsigned)sizeof(UserConfig));
         return false;
     }
 
     const uint16_t expect = crc16(_rx, sizeof(TransBlob) - sizeof(uint16_t));
     if (incoming.crc != expect) {
-        ESP_LOGW(TAG, "blob crc 0x%04x, expected 0x%04x", (unsigned)incoming.crc, (unsigned)expect);
+        CRW_W("blob crc 0x%04x, expected 0x%04x", (unsigned)incoming.crc, (unsigned)expect);
         return false;
     }
 
@@ -127,7 +140,7 @@ bool CfgRW::_applyBlob() {
 
     _blob = incoming;
 
-    ESP_LOGI(TAG, "config applied and saved");
+    CRW_I("config applied and saved");
     return true;
 }
 
@@ -148,7 +161,7 @@ CfgRW::CmdResult CfgRW::execute(uint8_t cmd_byte, const uint8_t *args, uint16_t 
             sys.config().save();
             sys.applyUserConfig();
             std::memcpy(_blob.user_cfg, &sys.config().get(), sizeof(UserConfig));
-            ESP_LOGI(TAG, "config reset to defaults");
+            CRW_I("config reset to defaults");
             return CmdResult::Ok;
         }
 
@@ -163,30 +176,32 @@ CfgRW::CmdResult CfgRW::execute(uint8_t cmd_byte, const uint8_t *args, uint16_t 
         }
 
         case Cmd::OpenPairing: {
+            if (UsbHid::instance().isMounted()) return CmdResult::BadState;
             if (len < 3) return CmdResult::BadLength;
             sys.openPairingWindow(get16(args + 1));
             return CmdResult::Ok;
         }
 
         case Cmd::ClearBonds: {
+            if (UsbHid::instance().isMounted()) return CmdResult::BadState;
             BleHid::instance().clearAllBonds();
             return CmdResult::Ok;
         }
 
         case Cmd::Reboot: {
-            ESP_LOGW(TAG, "reboot requested over cfg link");
+            CRW_W("reboot requested over cfg link");
             _pending = Pending::Reboot;
             return CmdResult::Ok;
         }
 
         case Cmd::EnterDownload: {
-            ESP_LOGW(TAG, "PC REQUESTED ENTER DOWNLOAD, GOING TO REBOOT TO DOWNLOAD MODE!");
+            CRW_W("PC REQUESTED ENTER DOWNLOAD, GOING TO REBOOT TO DOWNLOAD MODE!");
             _pending = Pending::EnterDownload;
             return CmdResult::Ok;
         }
 
         default: {
-            ESP_LOGW(TAG, "unknown command 0x%02x", (unsigned)cmd_byte);
+            CRW_W("unknown command 0x%02x", (unsigned)cmd_byte);
             return CmdResult::UnknownCmd;
         }
     }

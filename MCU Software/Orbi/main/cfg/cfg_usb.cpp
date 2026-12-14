@@ -1,3 +1,4 @@
+#include "config.h"
 #include "cfg_usb.h"
 
 #include <cstring>
@@ -6,7 +7,19 @@
 
 #include "esp_log.h"
 
+#if ORBI_DEBUGGING
 static const char *TAG = "CFG USB";
+
+#define CUSB_I(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#define CUSB_W(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
+#define CUSB_E(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)
+#define CUSB_V(fmt, ...) ESP_LOGV(TAG, fmt, ##__VA_ARGS__)
+#else
+#define CUSB_I(fmt, ...) do {} while (0)
+#define CUSB_W(fmt, ...) do {} while (0)
+#define CUSB_E(fmt, ...) do {} while (0)
+#define CUSB_V(fmt, ...) do {} while (0)
+#endif
 
 CfgUsb& CfgUsb::instance() {
     static CfgUsb link;
@@ -81,7 +94,7 @@ void CfgUsb::receive(const uint8_t *packet, uint16_t len) {
         }
 
         default: {
-            ESP_LOGW(TAG, "unknown request 0x%02x", (unsigned)packet[0]);
+            CUSB_W("unknown request 0x%02x", (unsigned)packet[0]);
             _host_reply[0] = (uint8_t)Reply::Error;
             _host_reply[1] = 0x03;
             return;

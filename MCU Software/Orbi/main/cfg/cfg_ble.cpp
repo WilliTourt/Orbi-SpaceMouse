@@ -1,3 +1,4 @@
+#include "config.h"
 #include "cfg_ble.h"
 
 #include "cfg_rw.h"
@@ -11,7 +12,19 @@
 #include "host/ble_att.h"
 #include "host/util/util.h"
 
+#if ORBI_DEBUGGING
 static const char *TAG = "CFG BLE";
+
+#define CBLE_I(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#define CBLE_W(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
+#define CBLE_E(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)
+#define CBLE_V(fmt, ...) ESP_LOGV(TAG, fmt, ##__VA_ARGS__)
+#else
+#define CBLE_I(fmt, ...) do {} while (0)
+#define CBLE_W(fmt, ...) do {} while (0)
+#define CBLE_E(fmt, ...) do {} while (0)
+#define CBLE_V(fmt, ...) do {} while (0)
+#endif
 
 /*** Service and characteristic definitions ***********************************/
 
@@ -104,17 +117,17 @@ CfgBle& CfgBle::instance() {
 bool CfgBle::registerService() {
     int rc = ble_gatts_count_cfg(CFG_SVCS);
     if (rc != 0) {
-        ESP_LOGE(TAG, "count_cfg failed, rc=%d", rc);
+        CBLE_E("count_cfg failed, rc=%d", rc);
         return false;
     }
 
     rc = ble_gatts_add_svcs(CFG_SVCS);
     if (rc != 0) {
-        ESP_LOGE(TAG, "add_svcs failed, rc=%d", rc);
+        CBLE_E("add_svcs failed, rc=%d", rc);
         return false;
     }
 
-    ESP_LOGI(TAG, "service registered");
+    CBLE_I("service registered");
     return true;
 }
 
@@ -139,7 +152,7 @@ void CfgBle::_lookupHandles() {
 
     _handles_resolved = (_cfg_handle != 0 && _status_handle != 0 && _cmd_resp_handle != 0);
     if (_handles_resolved) {
-        ESP_LOGI(TAG, "handles: cfg=%u resp=%u status=%u",
+        CBLE_I("handles: cfg=%u resp=%u status=%u",
                  (unsigned)_cfg_handle, (unsigned)_cmd_resp_handle, (unsigned)_status_handle);
     }
 }
@@ -175,12 +188,12 @@ void CfgBle::_sendBlob(uint16_t conn_handle) {
 
         const int rc = _notify(conn_handle, _cfg_handle, packet, (uint16_t)(CfgRW::CHUNK_PREFIX + take));
         if (rc != 0) {
-            ESP_LOGW(TAG, "blob notify failed at %u, rc=%d", (unsigned)offset, rc);
+            CBLE_W("blob notify failed at %u, rc=%d", (unsigned)offset, rc);
             return;
         }
     }
 
-    ESP_LOGI(TAG, "blob sent, %u chunks of %u", (unsigned)((blob_len + chunk - 1) / chunk), (unsigned)chunk);
+    CBLE_I("blob sent, %u chunks of %u", (unsigned)((blob_len + chunk - 1) / chunk), (unsigned)chunk);
 }
 
 void CfgBle::_sendCmdResp(uint16_t conn_handle, uint8_t cmd, uint8_t result) {

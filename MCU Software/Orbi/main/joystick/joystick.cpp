@@ -1,3 +1,4 @@
+#include "config.h"
 #include "joystick.h"
 
 #include "esp_log.h"
@@ -5,7 +6,19 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#if ORBI_DEBUGGING
 static const char *TAG = "joy";
+
+#define JOY_I(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
+#define JOY_W(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
+#define JOY_E(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)
+#define JOY_V(fmt, ...) ESP_LOGV(TAG, fmt, ##__VA_ARGS__)
+#else
+#define JOY_I(fmt, ...) do {} while (0)
+#define JOY_W(fmt, ...) do {} while (0)
+#define JOY_E(fmt, ...) do {} while (0)
+#define JOY_V(fmt, ...) do {} while (0)
+#endif
 
 // #include "esp_log.h"
 
@@ -65,7 +78,7 @@ bool Joystick::calibrate() {
             if (channel_spread > peak_peak_val) peak_peak_val = channel_spread;
         }
 
-        ESP_LOGI(TAG, "calib attempt %u: peak_peak_val %.4f mT (limit %.4f)",
+        JOY_I("calib attempt %u: peak_peak_val %.4f mT (limit %.4f)",
                  (unsigned)attempt, (double)peak_peak_val, (double)CALIB_MAX_PP_MT);
 
         if (peak_peak_val <= CALIB_MAX_PP_MT) {
@@ -75,7 +88,7 @@ bool Joystick::calibrate() {
     }
 
     if (!quiet) {
-        ESP_LOGE(TAG, "calib failed, joystick not stable");
+        JOY_E("calib failed, joystick not stable");
         return false;
     }
 
@@ -93,7 +106,7 @@ bool Joystick::calibrate() {
 
     if (_motion.getZeroRecordStatus() != Motion::ZeroRecordStatus::Done) {
         // the stick never steady, the bias is still valid but the zero not changed
-        ESP_LOGE(TAG, "calib: zero not captured, stick not steady");
+        JOY_E("calib: zero not captured, stick not steady");
     }
 
     _pose = _motion.getPose();
