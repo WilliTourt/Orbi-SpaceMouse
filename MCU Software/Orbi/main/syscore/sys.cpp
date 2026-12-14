@@ -1,5 +1,7 @@
 #include "sys.h"
 
+#include "ble_hid.h"
+#include "usb_hid.h"
 #include "cfg_link.h"
 
 #include <cmath>
@@ -49,6 +51,8 @@ Sys& Sys::instance() {
 }
 
 bool Sys::start() {
+
+    _hid.setConfig(&_cfg.get());
 
     // 1. config first, everything else reads it
     if (!_cfg.begin()) {
@@ -220,7 +224,7 @@ bool Sys::requestRecalibration() {
 void Sys::enterUsbDownload() {
     // TODO: tinyusb must let go of the usb phy first
     // https://github.com/espressif/arduino-esp32/issues/10204
-    _hid.releaseUsb();
+    UsbHid::instance().end();
 
     REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
     SYS_W("USB DOWNLOAD MODE FORCED, RESTARTING...");
@@ -233,7 +237,7 @@ void Sys::openPairingWindow(uint16_t seconds) {
     if (seconds == 0) seconds = 60;
 
     _pairing_deadline_ms = now_ms() + (uint32_t)seconds * 1000;
-    _hid.beginPairing((uint32_t)seconds * 1000);
+    BleHid::instance().beginPairing((uint32_t)seconds * 1000);
     _enterState(State::Pairing);
     SYS_I("pairing window opened for %us", (unsigned)seconds);
 }
@@ -263,7 +267,7 @@ void Sys::sysLoop() {
                             if (_state == State::Pairing) break;
                             // a link alone is not a usable host, wait until it is
                             // encrypted, otherwise the state machine lies
-                            if (_hid.isEncrypted() && _led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
+                            if (BleHid::instance().isEncrypted() && _led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
                             break;
 
                         case tasks::HidEvent::Encrypted:
@@ -325,7 +329,7 @@ void Sys::sysLoop() {
                                   (double)zero[0], (double)zero[1], (double)zero[2]);
 
                             // usable only with a host, otherwise wait in idle
-                            _enterState(_hid.isEncrypted() ? State::Running : State::Idle);
+                            _enterState(BleHid::instance().isEncrypted() ? State::Running : State::Idle);
                             break;
                         }
 
@@ -382,7 +386,7 @@ void Sys::sysLoop() {
 
                         case tasks::KeyEvent::Both_Long:
                             SYS_I("received KeyEvent::Both_Long, entering pairing");
-                            _hid.beginPairing((uint32_t)_cfg.get().pairing_window_s * 1000);
+                            BleHid::instance().beginPairing((uint32_t)_cfg.get().pairing_window_s * 1000);
                             _pairing_deadline_ms = now_ms() + (uint32_t)_cfg.get().pairing_window_s * 1000;
                             _enterState(State::Pairing);
                             break;
@@ -395,20 +399,20 @@ void Sys::sysLoop() {
         }
 
         // encryption finishes after the connect event, so state move to running
-        if (_state == State::Idle && _hid.isEncrypted()) {
+        if (_state == State::Idle && BleHid::instance().isEncrypted()) {
             SYS_I("host ready");
             _enterState(State::Running);
         }
 
         // a host that connects with a key we no longer have never gets past
         // encryption, it would sit there as a ghost connection
-        if (_hid.isConnected() && !_hid.isEncrypted()) {
+        if (BleHid::instance().isConnected() && !BleHid::instance().isEncrypted()) {
             const uint32_t now = now_ms();
             if (_unencrypted_timestamp_ms == 0) {
                 _unencrypted_timestamp_ms = now;
             } else if ((now - _unencrypted_timestamp_ms) > _cfg.get().link_encrypt_timeout_ms) {
                 SYS_W("link stayed unencrypted, dropping it");
-                _hid.disconnect();
+                BleHid::instance().disconnect();
                 _unencrypted_timestamp_ms = 0;
             }
         } else {
@@ -416,14 +420,14 @@ void Sys::sysLoop() {
         }
 
         if (_state == State::Pairing) {
-            if (_hid.isEncrypted()) {
+            if (BleHid::instance().isEncrypted()) {
                 SYS_I("pairing done, new host encrypted");
-                _hid.endPairing();
+                BleHid::instance().endPairing();
                 if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_DONE, eSetBits);
                 _enterState(State::Running);
             } else if ((int32_t)(now_ms() - _pairing_deadline_ms) >= 0) {
                 SYS_I("pairing window closed, nobody showed up");
-                _hid.endPairing();
+                BleHid::instance().endPairing();
                 if (_led_task) xTaskNotify(_led_task, LED_BIT_PAIR_FAIL, eSetBits);
                 _enterState(State::Idle);
             }
@@ -692,29 +696,29 @@ void Sys::hidLoop() {
                 if (notif_bits & (1u << bit)) _hid.setButton(bit, true);
             }
 
-            if (notif_bits & HID_BIT_USE_USB) {
+            // both transports can run side by side
+            if ((notif_bits & HID_BIT_USE_USB) && _hid.getTransType() != HID::TransType::Usb) {
                 if (_hid.begin(HID::TransType::Usb)) {
-                    _hid.end(HID::TransType::Ble);
+                    SYS_I("reports now go over usb");
                 } else {
                     SYS_E("usb transport not available, staying on ble");
                 }
             }
-            if ((notif_bits & HID_BIT_USE_BLE) && _hid.getTransType() != HID::TransType::Ble) {
-                _hid.end(_hid.getTransType());
-                _hid.begin(HID::TransType::Ble);
+            if ((notif_bits & HID_BIT_USE_BLE) && _hid.getTransType() == HID::TransType::Usb) {
+                _hid.end(HID::TransType::Usb);
             }
         }
 
         // battery comes from sys too
         while (xQueueReceive(_hid_bat_queue, &bat_val, 0) == pdTRUE) {
-            _hid.setBattery(bat_val);
+            BleHid::instance().setBattery(bat_val);
         }
 
         // the gap callback only flags it, the request itself must come from a task
-        _hid.applyFasterLink();
+        BleHid::instance().applyFasterLink();
 
         // tell sys if the host is connected
-        const bool connected = _hid.isConnected();
+        const bool connected = BleHid::instance().isConnected();
         if (connected != _hid_connected) {
             _hid_connected = connected;
             SYS_I("hid link %s", connected ? "up" : "down");
@@ -726,7 +730,7 @@ void Sys::hidLoop() {
         }
 
         // encryption finishes after the link is up, that is when a host is usable
-        const bool encrypted = _hid.isEncrypted();
+        const bool encrypted = BleHid::instance().isEncrypted();
         if (encrypted != _hid_encrypted) {
             _hid_encrypted = encrypted;
             if (encrypted) {
@@ -744,7 +748,7 @@ void Sys::hidLoop() {
             _hid.setPose(axis);
         }
 
-        const bool sent_ok = _hid.send();
+        const bool sent_ok = _hid.sendReport();
         
 #if ORBI_DEBUGGING
         {
@@ -760,7 +764,7 @@ void Sys::hidLoop() {
                 _hid_tx_fail++;
             }
 
-            const uint16_t interval_ms = _hid.getLinkIntervalMs();
+            const uint16_t interval_ms = BleHid::instance().getLinkIntervalMs();
             if (interval_ms != _last_link_interval_ms) {
                 _last_link_interval_ms = interval_ms;
                 if (interval_ms != 0) {
@@ -783,7 +787,7 @@ void Sys::hidLoop() {
         }
 #endif
 
-        if (!sent_ok && connected && _hid.isSubscribed()) {
+        if (!sent_ok && connected && BleHid::instance().isSubscribed()) {
 
             static uint32_t last_warn_ms = 0;
             const uint32_t t = now_ms();
@@ -793,12 +797,15 @@ void Sys::hidLoop() {
             }
         }
 
-        // pace the reports with the connection interval: sending faster than the
-        // link can carry only builds a queue and adds latency
-        const uint16_t interval_ms = _hid.getLinkIntervalMs();
-        _hid_period_ms = (interval_ms == 0)
-                         ? tasks::HID_IDLE_PERIOD_MS
-                         : (uint32_t)interval_ms + tasks::HID_PERIOD_DELAY_MS;
+        // ble follows link interval
+        if (_hid.getTransType() == HID::TransType::Usb) {
+            _hid_period_ms = tasks::JOY_PERIOD_MS;
+        } else {
+            const uint16_t interval_ms = BleHid::instance().getLinkIntervalMs();
+            _hid_period_ms = (interval_ms == 0)
+                             ? tasks::HID_IDLE_PERIOD_MS
+                             : (uint32_t)interval_ms + tasks::HID_PERIOD_DELAY_MS;
+        }
 
         vTaskDelayUntil(&last, pdMS_TO_TICKS(_hid_period_ms));
     }

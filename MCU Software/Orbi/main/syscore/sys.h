@@ -70,6 +70,7 @@ class Sys {
         bool requestRecalibration(); // false when the device is busy
         void openPairingWindow(uint16_t seconds);
 
+
         // hard reboot, the usb port works as a flashing port again
         void enterUsbDownload();
         uint8_t pairingSecondsLeft() const;
@@ -85,8 +86,7 @@ class Sys {
         void hidLoop();
 
     private:
-        Sys() : _hid(&_cfg.get()),
-                _key1((gpio_num_t)CFG_PIN_KEY1),
+        Sys() : _key1((gpio_num_t)CFG_PIN_KEY1),
                 _key2((gpio_num_t)CFG_PIN_KEY2),
                 _pwr(CFG_IIC_B_SDA, CFG_IIC_B_SCL) {}
 
@@ -96,7 +96,7 @@ class Sys {
         Led::SysStatusEffect _pickLedEffect(State s, uint8_t battery, bool usb, bool busy) const;
 
         Config   _cfg;
-        HID      _hid;
+        HID     &_hid = HID::instance();
         Led      _led;
         Key      _key1;
         Key      _key2;

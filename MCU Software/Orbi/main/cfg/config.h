@@ -4,10 +4,10 @@
 
 
 // NOTE: keep ORBI_VERSION and FW_XXXXX in sync
-#define ORBI_VERSION "1.1.0"
+#define ORBI_VERSION "1.1.1"
 #define FW_MAJOR 1u
 #define FW_MINOR 1u
-#define FW_PATCH 0u
+#define FW_PATCH 1u
 
 // board rev
 #define HW_REVISION  "Rev1.1"
@@ -63,9 +63,10 @@ constexpr uint8_t CFG_PIN_AXP_IRQ = 8;
 
 constexpr const char* CFG_DEFAULT_DEVICE_NAME = "Orbi SpaceMouse";
 constexpr const char* CFG_MANUFACTURER_NAME   = "WilliTourt";
+constexpr const char* CFG_PRODUCT_NAME        = "Orbi SpaceMouse";
 constexpr uint16_t    CFG_VENDOR_ID           = 0x1209;
 constexpr uint16_t    CFG_PRODUCT_ID          = 0x3D01;
-constexpr uint16_t    CFG_HID_PRODUCT_VERSION = 0x0110; // 1.1.0
+constexpr uint16_t    CFG_HID_PRODUCT_VERSION = (FW_MAJOR << 8) | (FW_MINOR << 4) | FW_PATCH; // 0x0MajorMinorPatch
 
 /**********************************************************************/
 

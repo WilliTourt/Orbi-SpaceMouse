@@ -1,8 +1,7 @@
 #pragma once
 
-#include "tinyusb.h"
-#include "tinyusb_default_config.h"
-#include "tusb_config.h"
+#include <cstddef>
+#include <cstdint>
 
 #include "config.h"
 #include "hid.h"   // hid_report::REPORT_MAP
@@ -21,7 +20,9 @@ class UsbHid {
 
     private:
 
-        struct __attribute__((packed)) Descriptors {
+        static constexpr char LANGUAGE_ENGLISH[2] = { 0x09, 0x04 };
+
+        struct Descriptors {
             struct __attribute__((packed)) DeviceDesc {
                 uint8_t  bLength            = 0x12;
                 uint8_t  bDescriptorType    = 0x01; // device
@@ -37,7 +38,14 @@ class UsbHid {
                 uint8_t  iProduct           = 0x02;
                 uint8_t  iSerialNumber      = 0x03;
                 uint8_t  bNumConfigurations = 0x01;
-            } device_desc; // not used now, already configured in menuconfig
+            } device_desc; // NOTE: menuconfig also has these
+
+            struct StringDesc {
+                const char* language     = LANGUAGE_ENGLISH;
+                const char* manufacturer = CFG_MANUFACTURER_NAME;
+                const char* product      = CFG_PRODUCT_NAME;
+                const char* serial       = nullptr;
+            } string_desc;
 
             struct __attribute__((packed)) ConfigDesc { // _configuration_bundle[0]
                 uint8_t  bLength             = 0x09;
@@ -46,7 +54,7 @@ class UsbHid {
                 uint8_t  bNumInterfaces      = 0x01;
                 uint8_t  bConfigurationValue = 0x01;
                 uint8_t  iConfiguration      = 0x00;
-                uint8_t  bmAttributes        = 0x80; // self powered, no remote wakeup
+                uint8_t  bmAttributes        = 0x80; // bus powered
                 uint8_t  bMaxPower           = 0x4B; // 75*2 mA
             } config_desc;
 
@@ -83,9 +91,12 @@ class UsbHid {
         };
 
         bool _mounted = false;
-        static const Descriptors desc;
+        static Descriptors desc;
+
+        const char** _string_bundle =
+            reinterpret_cast<const char**>(&desc.string_desc.language);
 
         // static constexpr uint8_t configuration_bundle[34]
-        const uint8_t* const _configuration_bundle =
-            reinterpret_cast<const uint8_t* const>(&desc.config_desc);
+        const uint8_t* _configuration_bundle =
+            reinterpret_cast<const uint8_t*>(&desc.config_desc);
 };

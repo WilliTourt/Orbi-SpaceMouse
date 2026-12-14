@@ -1,12 +1,16 @@
 #include "usb_hid.h"
 
+#include "tinyusb.h"
+#include "tinyusb_default_config.h"
 #include "tusb.h"
 
 #include "esp_log.h"
 
 static const char *TAG = "usb_hid";
 
-const UsbHid::Descriptors UsbHid::desc = {};
+static void _usbEvent(tinyusb_event_t *event, void *arg);
+
+UsbHid::Descriptors UsbHid::desc = {};
 
 UsbHid &UsbHid::instance() {
     static UsbHid usb;
@@ -15,8 +19,12 @@ UsbHid &UsbHid::instance() {
 
 bool UsbHid::begin() {
     tinyusb_config_t cfg = TINYUSB_DEFAULT_CONFIG();
-    cfg.descriptor.device            = nullptr; // to use menuconfig val
+
+    cfg.descriptor.device            = reinterpret_cast<const tusb_desc_device_t *>(&desc);
+    cfg.descriptor.string            = _string_bundle;
+    cfg.descriptor.string_count      = 4;
     cfg.descriptor.full_speed_config = _configuration_bundle;
+    cfg.event_cb                     = _usbEvent;
 
     esp_err_t err = tinyusb_driver_install(&cfg);
     if (err != ESP_OK) {
@@ -35,6 +43,13 @@ void UsbHid::end() {
 
 bool UsbHid::sendReport(const uint8_t *data, uint16_t len) {
     if (!_mounted || data == nullptr) return false;
+
+    // first few sends tell whether the endpoint is actually usable
+    static uint16_t sent = 0;
+    if (sent < 3) {
+        sent++;
+        ESP_LOGI(TAG, "report %u sent, ready=%d", (unsigned)sent, (int)tud_hid_ready());
+    }
 
     // report id 1, the host polls once per millisecond
     return tud_hid_report(1, data, len);
@@ -60,12 +75,27 @@ extern "C" void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
     (void)instance; (void)report_id; (void)report_type; (void)buffer; (void)buffer_size;
 }
 
-extern "C" void tud_mount_cb(void) {
-    ESP_LOGI(TAG, "host mounted the device");
-    UsbHid::instance().notifyMounted(true);
-}
+// esp_tinyusb owns tud_mount_cb and tud_umount_cb, the driver reports the same
+// events through this callback instead
+static void _usbEvent(tinyusb_event_t *event, void *) {
+    UsbHid &self = UsbHid::instance();
 
-extern "C" void tud_umount_cb(void) {
-    ESP_LOGW(TAG, "host released the device");
-    UsbHid::instance().notifyMounted(false);
+    switch (event->id) {
+        case TINYUSB_EVENT_ATTACHED:
+            ESP_LOGI(TAG, "host mounted the device");
+            self.notifyMounted(true);
+            break;
+        case TINYUSB_EVENT_DETACHED:
+            ESP_LOGW(TAG, "host released the device");
+            self.notifyMounted(false);
+            break;
+        case TINYUSB_EVENT_SUSPENDED:
+            ESP_LOGW(TAG, "bus suspended");
+            break;
+        case TINYUSB_EVENT_RESUMED:
+            ESP_LOGI(TAG, "bus resumed");
+            break;
+        default:
+            break;
+    }
 }

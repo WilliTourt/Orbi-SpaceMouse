@@ -1,3 +1,4 @@
+#include "ble_hid.h"
 #include "cfg_link.h"
 
 #include <cstring>
@@ -325,7 +326,7 @@ void CFGLink::_handleCmd(uint16_t conn_handle, const uint8_t *data, uint16_t len
         }
 
         case Cmd::ClearBonds: {
-            sys.hid().clearAllBonds();
+            BleHid::instance().clearAllBonds();
             _sendCmdResp(conn_handle, cmd, CmdResp::Ok);
             return;
         }
@@ -448,10 +449,10 @@ void CFGLink::update() {
     uint8_t flags = 0;
     if (sys.pwr().isUsbIn())      flags |= 0x01; // bit 0
     if (sys.pwr().isCharging())   flags |= 0x02;
-    if (sys.hid().isEncrypted())  flags |= 0x04;
+    if (BleHid::instance().isEncrypted())  flags |= 0x04;
     if (sys.config().get().calib_valid) flags |= 0x08;
     if (sys.pairingSecondsLeft() != 0)  flags |= 0x10;
-    if (sys.hid().isSubscribed()) flags |= 0x20;
+    if (BleHid::instance().isSubscribed()) flags |= 0x20;
     if (sys.pwr().isFullyCharged()) flags |= 0x40; // bit 6
 
     _status[0] = FW_MAJOR;
@@ -469,7 +470,7 @@ void CFGLink::update() {
     std::memcpy(_status + 10, &residual, sizeof(residual));
 
     // negotiated connection interval, 0 when there is no link
-    _status[14] = (uint8_t)sys.hid().getLinkIntervalMs();
+    _status[14] = (uint8_t)BleHid::instance().getLinkIntervalMs();
     // report period the device is actually using, so the PC can show the real
     // rate instead of guessing
     _status[15] = (uint8_t)sys.reportPeriodMs();
