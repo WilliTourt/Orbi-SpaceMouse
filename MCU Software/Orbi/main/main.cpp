@@ -16,6 +16,7 @@
 #include "pwr.h"
 #include "sys.h"
 #include "tasks.h"
+#include "tmag3001.h"
 
 
 
@@ -25,7 +26,7 @@
 // [x] joystick recalibration -> PC software configure?
 // [x] UserConfig _blob.cfg has many things to be writable by PC, and to be attached to who need it
 // [ ] Multi host
-// [ ] HID over USB
+// [x] HID over USB
 // [ ] OTA
 // [ ] LP
 // [ ] TMAG and AXP INT
@@ -41,7 +42,8 @@ static const char *TAG = "MAIN";
 // 2 = leds    (WS2812 x10 on IO45)
 // 3 = power   (AXP202 on bus B, read only)
 // 4 = gamma   (rgb led strip gamma and wb calib)
-// 5 = full    (Sys state machine, same as production but keeps the log)
+// 5 = tmag    (TMAG3001 x3, field in mT and chip temperature)
+// 6 = full    (Sys state machine, same as production but keeps the log)
 #define ORBI_TEST 5
 #endif
 
@@ -291,9 +293,41 @@ static void test_gamma() {
 
 #endif
 
-/* ============================ test 5: whole ============================ */
+/* ============================ test 5: tmag ============================ */
 
 #if ORBI_DEBUGGING && ORBI_TEST == 5
+
+static void test_tmag() {
+    TMAG3001 s1(CFG_IIC_A_SDA, CFG_IIC_A_SCL, TMAG3001::AddrPin::toGND);
+    TMAG3001 s2(CFG_IIC_A_SDA, CFG_IIC_A_SCL, TMAG3001::AddrPin::toVCC);
+    TMAG3001 s3(CFG_IIC_B_SDA, CFG_IIC_B_SCL, TMAG3001::AddrPin::toVCC);
+
+    ESP_LOGI(TAG, "tmag1 begin=%d", (int)s1.begin());
+    ESP_LOGI(TAG, "tmag2 begin=%d", (int)s2.begin());
+    ESP_LOGI(TAG, "tmag3 begin=%d", (int)s3.begin());
+
+    for (;;) {
+        if (s1.read() && s2.read() && s3.read()) {
+            const TMAG3001::Sample a = s1.getMt();
+            const TMAG3001::Sample b = s2.getMt();
+            const TMAG3001::Sample c = s3.getMt();
+            ESP_LOGI(TAG, "tmag1 %+.3f %+.3f %+.3f  tmag2 %+.3f %+.3f %+.3f  tmag3 %+.3f %+.3f %+.3f  temp %.1f %.1f %.1f",
+                     a.x_mT, a.y_mT, a.z_mT,
+                     b.x_mT, b.y_mT, b.z_mT,
+                     c.x_mT, c.y_mT, c.z_mT,
+                     s1.getTemperature(), s2.getTemperature(), s3.getTemperature());
+        } else {
+            ESP_LOGE(TAG, "tmag read failed");
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
+#endif
+
+/* ============================ test 6: full ============================ */
+
+#if ORBI_DEBUGGING && ORBI_TEST == 6
 
 static void test_full() {
     Sys::instance().start();
@@ -326,6 +360,8 @@ extern "C" void app_main(void) {
 #elif ORBI_TEST == 4
     test_gamma();
 #elif ORBI_TEST == 5
+    test_tmag();
+#elif ORBI_TEST == 6
     test_full();
 #else
 #error "unknown ORBI_TEST"
