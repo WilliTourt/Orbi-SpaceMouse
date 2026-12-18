@@ -264,5 +264,9 @@ void CfgRW::refreshStatus() {
     put16(_status + 16, sys.pwr().getMilliampsCharge());
     put16(_status + 18, sys.pwr().getMilliampsDischarge());
     put16(_status + 20, sys.pwr().getMillivolts());
-    for (uint16_t i = 22; i < STATUS_LEN; i++) _status[i] = 0;// the rest of the block is reserved
+    _status[22] = sys.pwr().getPercent(); // battery percent, 0..100
+
+    // hardware revision as ascii, "Rev1.1" from 23 to 28
+    std::memcpy(_status + 23, HW_REVISION, sizeof(HW_REVISION) - 1);
+    for (uint16_t i = 29; i < STATUS_LEN; i++) _status[i] = 0;
 }

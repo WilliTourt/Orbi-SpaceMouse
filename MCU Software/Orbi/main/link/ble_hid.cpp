@@ -315,9 +315,11 @@ void BleHid::applyFasterLink() {
     faster.min_ce_len          = 0;
     faster.max_ce_len          = 0;
 
+#if ORBI_DEBUGGING
     const int rc = ble_gap_update_params(_conn_handle, &faster);
     BLE_I("asked for %.2f ms interval (attempt %u), rc=%d",
              (double)want * 1.25, (unsigned)_link_attempt, rc);
+#endif
 
     _link_attempt++;
     _link_attempt_ms = now_ms;
@@ -336,6 +338,7 @@ void BleHid::onGapEncrypted(uint16_t conn_handle) {
     // the connection interval caps how fast reports can ever reach the host
     struct ble_gap_conn_desc link_desc;
     if (ble_gap_conn_find(conn_handle, &link_desc) == 0) {
+#if ORBI_DEBUGGING
         // conn_itvl is in 1.25 ms units
         const uint32_t interval_us = (uint32_t)link_desc.conn_itvl * 1250;
         BLE_I("link interval %ums (%u Hz max), latency %u, timeout %ums",
@@ -343,6 +346,7 @@ void BleHid::onGapEncrypted(uint16_t conn_handle) {
                  (unsigned)(1000000 / interval_us),
                  (unsigned)link_desc.conn_latency,
                  (unsigned)(link_desc.supervision_timeout * 10));
+#endif
     }
 
     BleHid &self = instance();

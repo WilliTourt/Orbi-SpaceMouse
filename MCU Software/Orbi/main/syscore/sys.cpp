@@ -412,9 +412,16 @@ void Sys::sysLoop() {
         }
 
         // encryption finishes after the connect event, so state move to running
-        if (_state == State::Idle && BleHid::instance().isEncrypted()) {
+        // a mounted usb host is already usable, there is nothing to encrypt
+        if (_state == State::Idle && (BleHid::instance().isEncrypted() || UsbHid::instance().isMounted())) {
             SYS_I("host ready");
             _enterState(State::Running);
+        }
+
+        // usb unplugged while ble is not connected: nothing to talk to anymore
+        if (_state == State::Running && !BleHid::instance().isEncrypted() && !UsbHid::instance().isMounted()) {
+            SYS_I("host gone");
+            _enterState(State::Idle);
         }
 
         // a host that connects with a key we no longer have never gets past

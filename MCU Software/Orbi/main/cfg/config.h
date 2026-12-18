@@ -4,10 +4,10 @@
 
 
 // NOTE: keep ORBI_VERSION and FW_XXXXX in sync
-#define ORBI_VERSION "1.1.5"
+#define ORBI_VERSION "1.1.6"
 #define FW_MAJOR 1u
 #define FW_MINOR 1u
-#define FW_PATCH 5u
+#define FW_PATCH 6u
 
 // board rev
 #define HW_REVISION  "Rev1.1"

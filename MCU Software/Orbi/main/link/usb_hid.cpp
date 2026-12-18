@@ -8,6 +8,9 @@
 #include "tusb.h"
 
 #include "esp_log.h"
+#include "esp_mac.h"
+
+#include <cstdio>
 
 #if ORBI_DEBUGGING
 static const char *TAG = "usb_hid";
@@ -27,6 +30,8 @@ static void _usbEvent(tinyusb_event_t *event, void *arg);
 
 UsbHid::Descriptors UsbHid::desc = {};
 
+static char _serial[17] = {}; // ORBI + 12 hex digits + \0
+
 UsbHid &UsbHid::instance() {
     static UsbHid usb;
     return usb;
@@ -34,6 +39,12 @@ UsbHid &UsbHid::instance() {
 
 bool UsbHid::begin() {
     tinyusb_config_t cfg = TINYUSB_DEFAULT_CONFIG();
+
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_BT);
+    snprintf(_serial, sizeof(_serial), "ORBI%02X%02X%02X%02X%02X%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    desc.string_desc.serial = _serial;
 
     cfg.descriptor.device            = reinterpret_cast<const tusb_desc_device_t *>(&desc);
     cfg.descriptor.string            = _string_bundle;
