@@ -12,6 +12,3 @@ PC Software/build/
 
 # 编辑器
 .vs/
-
-# ESP-IDF 组件管理器自动下载的第三方依赖（由 dependencies.lock 锁定）
-MCU Software/Orbi/managed_components/
