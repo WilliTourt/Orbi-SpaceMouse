@@ -96,6 +96,7 @@ struct Inbox {
     std::condition_variable changed;
     QByteArray blob;
     int expected=1, result=-1;
+    bool acceptLegacySaveAck=false;
     bool invalid=false;
     void receive(bool config,const QByteArray& data){
         std::lock_guard guard(lock);
@@ -104,11 +105,15 @@ struct Inbox {
             if(data.size()<3 || qFromLittleEndian<quint16>(data.data())!=blob.size() ||
                 blob.size()+data.size()-2>120) invalid=true;
             else blob+=data.mid(2);
-        } else if(data.size()==2 && quint8(data[0])==expected) result=quint8(data[1]);
+        } else if (data.size()==2 &&
+                   (quint8(data[0])==expected || (acceptLegacySaveAck && data[0]==0))) {
+            result=quint8(data[1]);
+        }
         changed.notify_all();
     }
-    void begin(int cmd){
+    void begin(int cmd, bool legacySaveAck=false){
         std::lock_guard guard(lock);
+        acceptLegacySaveAck=legacySaveAck;
         expected=cmd; result=-1; invalid=false; blob.clear();
     }
     QByteArray wait(){
@@ -374,7 +379,8 @@ Result exchange(QString previousId, Edits edits, QByteArray command){
             for(auto it=edits.cbegin();it!=edits.cend();++it)
                 updated.replace(10+it.key(),it.value().size(),it.value());
             qToLittleEndian<quint16>(crc(updated),updated.data()+118);
-            inbox->begin(0);
+            // Current firmware acknowledges CFG_WRITE as Save (0x03).
+            inbox->begin(3, true);
             for(int offset=0;offset<updated.size();offset+=18){
                 QByteArray packet(2,0);
                 qToLittleEndian<quint16>(offset,packet.data());
@@ -573,7 +579,7 @@ public:
     QList<std::function<void(bool)>> unitControls;
     std::function<void(const DeviceSnapshot&)> populate;
     void load(const DeviceSnapshot& snapshot){retryEntryRead=false;++generation;preserveDraft=false;pending.clear();populate(snapshot);}
-    ConfigPage(QWidget* parent, ConfigReceived received, bool lighting, QWidget* resetControls) : QWidget(parent) {
+    ConfigPage(QWidget* parent, ConfigReceived received, bool lighting) : QWidget(parent) {
     auto* layout=new QVBoxLayout(this);
     auto* message=new QLabel("正在读取设备配置…");
     if (!lighting)
@@ -713,21 +719,6 @@ public:
     decimal("位移满量程",8,.5,5,3," mm");
     decimal("旋转满量程",12,.05,.5,4," rad");
     flags("反向轴",16,{"X","Y","Z","Rx","Ry","Rz"});
-    if(resetControls){
-        auto* local = new QHBoxLayout;
-        local->setContentsMargins(SectionHeading::ruleLeft, 0, SectionHeading::ruleRight, 0);
-        local->setSpacing(30);
-        local->addWidget(new QLabel("应用配置"));
-        local->addWidget(resetControls, 1);
-        auto* joystickSection = form->parentWidget();
-        const int sectionIndex = column->indexOf(joystickSection);
-        column->removeWidget(joystickSection);
-        auto* joystickRows = new QVBoxLayout;
-        joystickRows->setSpacing(form->verticalSpacing());
-        joystickRows->addWidget(joystickSection);
-        joystickRows->addLayout(local);
-        column->insertLayout(sectionIndex, joystickRows);
-    }
     form=page("灯光");
     flags("灯环",17,{"启用"});
     numeric("亮度",18,1,1,100," %");
@@ -1131,8 +1122,8 @@ public:
     }
 };
 }
-QWidget* createDeviceConfig(QWidget* parent, ConfigReceived received, bool lighting, QWidget* resetControls){
-    return new ConfigPage(parent,std::move(received),lighting,resetControls);
+QWidget* createDeviceConfig(QWidget* parent, ConfigReceived received, bool lighting){
+    return new ConfigPage(parent,std::move(received),lighting);
 }
 void loadDeviceSnapshot(QWidget* page,const DeviceSnapshot& snapshot){
     if(page)static_cast<ConfigPage*>(page)->load(snapshot);

@@ -314,7 +314,7 @@ inline QString colors(bool dark,int corners=2)
     for(int r=0;r<=64;++r){
         const QString property=QStringLiteral("[orbiRadius=\"%1\"]").arg(r);
         QStringList selectors={"QWidget"+property};
-        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ReadDeviceConfig","ViewToggle","Gear","BackButton","Command","NameField","ColorPreview","ShortcutField"})
+        for(const auto* name:{"NavBtn","PartLabel","StatusBadge","Mode","ProfileTab","Action","Apply","ReadDeviceConfig","ResetAxisPreset","ViewToggle","Gear","BackButton","Command","NameField","ColorPreview","ShortcutField"})
             selectors.append("#"+QString::fromLatin1(name)+property);
         css+=selectors.join(",")+QStringLiteral(" {border-radius:%1px;}").arg(r);
     }
@@ -335,17 +335,17 @@ inline QString colors(bool dark,int corners=2)
         QLabel#DeviceStatusIcon[deviceStatus="error"] {background:#a2404c;}
     )QSS");
     css += QStringLiteral(R"QSS(
-        QPushButton#Apply, QPushButton#ReadDeviceConfig {
+        QPushButton#Apply, QPushButton#ReadDeviceConfig, QPushButton#ResetAxisPreset {
             padding: 6px 15px;
             border: 1px solid transparent;
         }
         QPushButton#Apply {background: %1; color: %2;}
         QPushButton#Apply:hover {background: %3;}
         QPushButton#Apply:pressed {background: %4;}
-        QPushButton#ReadDeviceConfig {background: transparent; color: %5; border-color: %6;}
-        QPushButton#ReadDeviceConfig:hover {background: %7;}
-        QPushButton#ReadDeviceConfig:pressed {background: %8;}
-        QPushButton#Apply:focus, QPushButton#ReadDeviceConfig:focus {border-color: %5;}
+        QPushButton#ReadDeviceConfig, QPushButton#ResetAxisPreset {background: transparent; color: %5; border-color: %6;}
+        QPushButton#ReadDeviceConfig:hover, QPushButton#ResetAxisPreset:hover {background: %7;}
+        QPushButton#ReadDeviceConfig:pressed, QPushButton#ResetAxisPreset:pressed {background: %8;}
+        QPushButton#Apply:focus, QPushButton#ReadDeviceConfig:focus, QPushButton#ResetAxisPreset:focus {border-color: %5;}
         QPushButton#Apply:disabled, QPushButton#ReadDeviceConfig:disabled {
             background: %9; color: %10; border-color: transparent;
         }

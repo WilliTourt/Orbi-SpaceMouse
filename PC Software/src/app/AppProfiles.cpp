@@ -31,7 +31,7 @@ const char* kKicad3D = R"json({
   "dragSpeed": 900,
   "wheelSteps": 6,
   "recycleRadius": 260,
-  "feel": { "deadzone": 0.02, "curve": 1.15, "smooth": 0.20 },
+  "feel": { "deadzone": 0.03, "curve": 1.15, "smooth": 0.20 },
   "axes": [
     { "kind": "drag",   "button": "left",   "dir": "x", "gain": 1.0 },
     { "kind": "drag",   "button": "left",   "dir": "y", "gain": 1.0 },
@@ -69,7 +69,7 @@ const char* kBambu = R"json({
   "dragSpeed": 800,
   "wheelSteps": 6,
   "recycleRadius": 260,
-  "feel": { "deadzone": 0.02, "curve": 1.15, "smooth": 0.20 },
+  "feel": { "deadzone": 0.03, "curve": 1.15, "smooth": 0.20 },
   "axes": [
     { "kind": "drag",  "button": "left",  "dir": "x", "gain": 1.0 },
     { "kind": "drag",  "button": "left",  "dir": "y", "gain": 1.0 },

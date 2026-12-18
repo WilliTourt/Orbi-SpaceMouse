@@ -226,6 +226,33 @@ protected:
     }
 };
 
+class LiveAxisProgress final : public QProgressBar {
+public:
+    LiveAxisProgress() { setFixedHeight(10); }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        const QRectF track(contentsRect());
+        const qreal radius = qMin(track.width(), track.height()) / 2;
+        const bool dark = qApp->property("darkTheme").toBool();
+        painter.setBrush(QColor(dark ? "#45474f" : "#e0e2e6"));
+        painter.drawRoundedRect(track, radius, radius);
+
+        const int range = maximum() - minimum();
+        if (range <= 0 || value() <= minimum())
+            return;
+        const qreal fraction = qreal(value() - minimum()) / range;
+        QRectF fill = track;
+        // Keep a full circular cap for the smallest nonzero fill.
+        fill.setWidth(qMax(2 * radius, track.width() * fraction));
+        painter.setBrush(palette().color(QPalette::Highlight));
+        painter.drawRoundedRect(fill, radius, radius);
+    }
+};
+
 class ConfigSlider final : public QSlider {
 public:
     using QSlider::QSlider;
@@ -542,6 +569,9 @@ MainWindow::MainWindow(QWidget* parent)
     status->addWidget(m_linkLabel);
     foot->addWidget(badge, 0, Qt::AlignBottom);
     foot->addStretch();
+    m_axisReset = buildAxisReset();
+    foot->addWidget(m_axisReset, 0, Qt::AlignBottom);
+    m_axisReset->hide();
     auto* gear = new HoverButton;
     gear->setIconCentered(true);
     m_gear = gear;
@@ -578,7 +608,6 @@ MainWindow::MainWindow(QWidget* parent)
     m_apps.reload();
     for(int profile=0;profile<profileCount;++profile){
         auto& settings=m_settings[profile];
-        settings.deadzone=m_profile.deadzone;
         settings.smooth=m_profile.smooth;
         settings.curve=m_profile.responseCurve;
         ProfileStore::load(settings,profile);
@@ -1480,8 +1509,7 @@ QWidget* MainWindow::buildFeelPage()
 
     auto* rv=h;
     rv->addWidget(new QLabel("处理后预览"));
-    m_live=new QProgressBar;
-    m_live->setObjectName("AxisLiveInput");
+    m_live=new LiveAxisProgress;
     m_live->setRange(-100,100);
     m_live->setTextVisible(false);
     m_live->setValue(0);
@@ -1538,7 +1566,8 @@ QWidget* MainWindow::buildFeelPage()
         label->setWordWrap(true);
         rv->addWidget(label);
     };
-    rv->addWidget(makeRow(QStringLiteral("死区"), m_dzSlider, m_dzValue, 0, 400, 20));
+    rv->addWidget(makeRow(QStringLiteral("死区"), m_dzSlider, m_dzValue, 0, 400,
+                         qRound(oc::AxisSettings::defaultDeadzone * 1000)));
     addDescription("以单侧满量程为基准。设为 10% 时，中心两侧各 10% 的输入归零。");
     rv->addWidget(makeRow("灵敏度",m_scaleSlider,m_scaleValue,5,300,100));
     addDescription("处理后信号的倍率。100% 为原倍率，200% 加倍，达到满量程后封顶。");
@@ -1668,29 +1697,38 @@ void MainWindow::applyAppProfile(const AppProfile& app){
 }
 
 QWidget* MainWindow::buildAxisReset(){
-    auto* controls=new QWidget;
-    auto* resetRow=new QHBoxLayout(controls);
-    resetRow->setContentsMargins(0,0,0,0);
-
-    auto* target=new ConfigComboBox;
-    target->setProperty("outlinedFormControl", true);
-    target->setFixedHeight(orbi::theme::formControlHeight);
-    target->addItems(profileNames());
-    auto* reset=new HoverButton("恢复此配置的六轴参数");
-    reset->setObjectName("Mode");
+    auto* controls = new QWidget;
+    auto* resetRow = new QHBoxLayout(controls);
+    resetRow->setContentsMargins(0, 0, 0, 0);
+    resetRow->setSpacing(12);
+    m_axisResetHint = new QLabel;
+    m_axisResetHint->setTextFormat(Qt::PlainText);
+    auto* reset = new HoverButton("重置六轴");
+    reset->setObjectName("ResetAxisPreset");
+    reset->setFixedHeight(orbi::theme::footerControlHeight);
+    resetRow->addWidget(m_axisResetHint);
     resetRow->addWidget(reset);
-    resetRow->addStretch();
-    resetRow->addWidget(target);
 
-    connect(reset,&QPushButton::clicked,this,[this,target]{
-        const int i=target->currentIndex();
-        if(StudioDialog::question(this,"恢复轴设置","将「"+target->currentText()+"」的六轴灵敏度、死区、方向、响应曲线和平滑参数恢复为默认值？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+    connect(reset, &QPushButton::clicked, this, [this]{
+        const int profile = m_editProfile;
+        const auto message = QStringLiteral("将「%1」的六轴设置恢复为默认值？")
+            .arg(profileNames().at(profile));
+        if (StudioDialog::question(this, "重置摇杆预设", message,
+                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
         oc::AxisSettings defaults;
-        const auto base=oc::profiles::mouseWheel();
-        defaults.deadzone=base.deadzone;defaults.curve=base.responseCurve;defaults.smooth=base.smooth;
-        if(!ProfileStore::save(defaults,i)){StudioDialog::warning(this,"配置","无法保存轴设置");return;}
-        m_settings[i]=defaults;
-        if(i==m_activeProfile)activateProfile(i);
+        const auto base = oc::profiles::mouseWheel();
+        defaults.curve = base.responseCurve;
+        defaults.smooth = base.smooth;
+        if (!ProfileStore::save(defaults, profile)) {
+            StudioDialog::warning(this, "配置", "无法保存轴设置");
+            return;
+        }
+        m_settings[profile] = defaults;
+        if (profile == m_activeProfile)
+            activateProfile(profile);
+        if (m_page == 1 && profile == m_editProfile)
+            refreshFeelControls();
     });
     return controls;
 }
@@ -1700,7 +1738,7 @@ QWidget* MainWindow::configPage(bool lighting){
         ++m_lightGeneration;
         m_snapshot=snapshot;
         updateDeviceTitle();
-    },lighting,lighting?nullptr:buildAxisReset());
+    },lighting);
     if(!lighting){
         m_rateValue=page->findChild<QLabel*>("HidReportRate");
 
@@ -1769,6 +1807,7 @@ void MainWindow::goTo(int index){
         m_sidebar->setVisible(index==0 || index==5);
     }
     m_footer->setVisible(!settings);
+    m_axisReset->setVisible(index == 1);
     m_gear->setVisible(!editing && !settings);
     m_nav[0]->setChecked(index==0);
     m_nav[1]->setChecked(index==5);
@@ -1811,6 +1850,7 @@ void MainWindow::goTo(int index){
     m_apply->setText("应用");
     m_apply->setVisible(index==2 || index==3);
     if(index==1){
+        m_axisResetHint->setText(QStringLiteral("当前预设 · %1").arg(profileNames().at(m_editProfile)));
         if(!same){m_editAxis=-1;m_selector->clearSelection();m_modelAxes->clearSelection();}
         if(m_editAxis>=0)m_selector->selected(m_editAxis);
         else {setProfileTitle("摇杆");m_stack->setCurrentIndex(2);}
@@ -1859,10 +1899,8 @@ void MainWindow::applyTheme(bool dark){
     css+=QString("QLabel#AxisValue {color:%1;font-size:12px;font-weight:500;}"
                  "QLabel#BatteryText {color:%1;font-weight:500;}"
                  "QLabel#LinkStatus {color:%1;font-size:12px;}"
-                 "QLabel#LinkStatus:disabled {color:%2;}"
-                 "QProgressBar#AxisLiveInput {background:%3;border:none;border-radius:5px;min-height:10px;max-height:10px;}"
-                 "QProgressBar#AxisLiveInput::chunk {background:%1;border:none;border-radius:5px;margin:0;}") 
-             .arg(emphasis,dark?"#b3c1bc":kTextDim,dark?"#45474f":"#e0e2e6");
+                 "QLabel#LinkStatus:disabled {color:%2;}")
+             .arg(emphasis,dark?"#b3c1bc":kTextDim);
     QColor glow=palette.color(QPalette::Highlight);
     glow.setAlpha(88);
     QColor wash=glow;

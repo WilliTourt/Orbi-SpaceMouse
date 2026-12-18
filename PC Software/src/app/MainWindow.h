@@ -84,6 +84,8 @@ private:
     bool m_managementLayout=false;
     QWidget* configPage(bool lighting);
     QWidget *m_sidebar=nullptr, *m_profiles=nullptr, *m_footer=nullptr;
+    QWidget* m_axisReset = nullptr;
+    QLabel* m_axisResetHint = nullptr;
     QCheckBox* m_hostMapping=nullptr;
     QWidget *m_manage=nullptr, *m_light=nullptr, *m_preferences=nullptr;
     QPushButton *m_back=nullptr, *m_gear=nullptr, *m_apply=nullptr;

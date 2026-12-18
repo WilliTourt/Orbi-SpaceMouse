@@ -9,7 +9,8 @@ struct AxisSettings
 {
     static constexpr int minOutputPercent = 100;
     static constexpr int maxOutputPercent = 300;
-    float deadzone  = 0.02f;   // 0 .. 0.4
+    static constexpr float defaultDeadzone = 0.03f;
+    float deadzone  = defaultDeadzone;   // 0 .. 0.4
     float axisDeadzone[6] = {-1,-1,-1,-1,-1,-1};
     float curve     = 1.00f;   // 0.5 .. 3.0，1.0 = 线性
     float scale[OrbiFrame::kAxisCount]    = {1, 1, 1, 1, 1, 1};
