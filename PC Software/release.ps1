@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
     release.ps1 —— 一条命令完成「改版本号 + 构建 + 打包」
 
@@ -123,7 +123,7 @@ Write-Host ""
 Write-Host "===============================================================" -ForegroundColor DarkGray
 Write-Host " 下一步：提交并打标签" -ForegroundColor Cyan
 Write-Host "===============================================================" -ForegroundColor DarkGray
-Write-Host "   cd C:\Users\WilliTourt\Desktop\Orbi-SpaceMouse"
+Write-Host "   cd <仓库根目录>"
 Write-Host "   git add -A"
 Write-Host "   git commit -m `"release $Version`""
 Write-Host "   git tag v$Version"
