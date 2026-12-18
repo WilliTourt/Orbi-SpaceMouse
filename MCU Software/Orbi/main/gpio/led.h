@@ -112,6 +112,7 @@ class Led {
         // color_plain color used by the single color effects, comes from user config
         void setPlainColor(uint8_t r, uint8_t g, uint8_t b);
 
+        // used for led config R/W
         const UserEffect& getUserEffect() const { return _effects.user_effect; }
         SysStatusEffect getStatusEffect() { return _effects.status_effect; }
         
@@ -127,11 +128,6 @@ class Led {
 
         // drives all animation, call at a steady 20 to 30 ms
         void update();
-
-        // TODO: These two getters can be used when PC reads config.
-        // Now is not used
-        // SysEffect getSys() const { return _effects.status_effect; }
-        // const UserEffect& getUsr() const { return _effects.user_effect; }
 
     private:
         void _fill(uint8_t index, uint8_t r, uint8_t g, uint8_t b);

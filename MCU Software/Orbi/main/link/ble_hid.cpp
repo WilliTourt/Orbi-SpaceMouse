@@ -431,7 +431,7 @@ void BleHid::_eventCallback(void *, esp_event_base_t, int32_t id, void *) {
             if (self._ended) break; // parked by end(), stays quiet until begin
 
             // a host that keeps retrying would make windows flicker between
-            // connected and not connected, so stay silent for a moment TODO
+            // connected and not connected, so stay silent for a moment
             if (self._adv_suppressed) break; // stays quiet until beginPairing
 
             if (self._refused_peer && self._adv_timer != nullptr) {

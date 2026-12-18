@@ -109,8 +109,8 @@ struct UserConfig {
 
     // ---- calibration, written back by Joystick::calibrate, PC only readable ----
     bool     calib_valid         = false;
-    float    calib_br[3]         = { 0.0f, 0.0f, 0.0f }; // TODO
-    float    calib_pose_zero[6]  = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }; // TODO
+    float    calib_br[3]         = { 0.0f, 0.0f, 0.0f };
+    float    calib_pose_zero[6]  = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 
     // ---- resv ----
     // uint8_t reserved            = 0;

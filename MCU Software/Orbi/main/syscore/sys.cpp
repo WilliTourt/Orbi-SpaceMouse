@@ -68,7 +68,7 @@ bool Sys::start() {
     applyUserConfig();
     _led.reactEvent(Led::SysEventEffect::Boot);
 
-    _enterState(State::SelfTest); // TODO: difference light between selftest and boot? 
+    _enterState(State::SelfTest);
     // 3. power, so the rails and charging are known good
     if (!_pwr.begin(CFG_PIN_AXP_IRQ, _cfg.get().pwr_charge_ma)) {
         SYS_E("pwr: begin failed");
