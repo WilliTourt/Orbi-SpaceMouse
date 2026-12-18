@@ -2,6 +2,7 @@
 #include <QTime>
 #include <QRegularExpression>
 #include <atomic>
+#include <array>
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
 #include "HoverButton.h"
 #include <winrt/Windows.Foundation.Collections.h>
@@ -408,15 +409,32 @@ struct Field {
     QByteArray displayed;
 };
 }
-void readDeviceBattery(QWidget* context,std::function<void(int,bool)> received){
+std::pair<int, bool> usbBatteryReading(const QByteArray& status)
+{
+    const bool charging = status.size() > 6 && (quint8(status[6]) & 0x02);
+    // Older firmware reserved byte 22 and could return zero.
+    if (status.size() <= 22 ||
+        std::array{quint8(status[0]), quint8(status[1]), quint8(status[2])} <
+        std::array<quint8, 3>{1, 1, 5})
+        return {-1, charging};
+    const int percent = quint8(status[22]);
+    return {percent <= 100 ? percent : -1, charging};
+}
+
+void readDeviceBattery(QWidget* context,const QString& deviceId,std::function<void(int,bool)> received){
     auto* watcher=new QFutureWatcher<std::pair<int,bool>>(context);
     QObject::connect(watcher,&QFutureWatcher<std::pair<int,bool>>::finished,context,[watcher,received]{
         auto [percent,charging]=watcher->result();
         received(percent,charging);
         watcher->deleteLater();
     });
-    watcher->setFuture(QtConcurrent::run([]{
+    watcher->setFuture(QtConcurrent::run([deviceId]{
         try {
+            if (deviceId.startsWith("usb:")) {
+                const std::lock_guard lock(usbTransaction);
+                const auto device = openUsbConfig(deviceId);
+                return usbBatteryReading(usbStatus(device.get()));
+            }
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
             struct Apartment { ~Apartment(){winrt::uninit_apartment();} } apartment;
             auto devices=DeviceInformation::FindAllAsync(
@@ -444,7 +462,7 @@ void readDeviceBattery(QWidget* context,std::function<void(int,bool)> received){
                     return std::pair{percent,charging};
                 }
             }
-        } catch(const winrt::hresult_error&) {}
+        } catch(const winrt::hresult_error&) {} catch(const QString&) {}
         return std::pair{-1,false};
     }));
 }
@@ -769,8 +787,8 @@ public:
     for (int column = 0; column < 4; ++column)
         badges->setColumnStretch(column, 1);
     QList<QLabel*> icons;
-    const QStringList symbols={"run","usb","charge","lock","calib","pair","hid","lamp"};
-    const QStringList captions={"运行","USB","充电","加密","标定","配对","HID","指示灯"};
+    const QStringList symbols={"run","charge","calib","lamp"};
+    const QStringList captions={"运行","充电","标定","指示灯"};
     for(int i=0;i<symbols.size();++i){
         auto* badge=new QLabel;
         badge->setObjectName("DeviceStatusIcon");
@@ -786,7 +804,7 @@ public:
         item->addWidget(badge);
         item->addWidget(new QLabel(captions[i]));
         item->addStretch();
-        badges->addLayout(item, i / 4, i % 4);
+        badges->addLayout(item, 0, i);
         icons.append(badge);
     }
 
@@ -927,18 +945,17 @@ public:
         const QStringList states={"启动","自检","标定中","配对中","运行","待机","故障"};
         const QStringList led={"灭","待机","配对","就绪","标定","低电","充电","错误"};
         const int bits=quint8(s[6]);
-        const QStringList active={"USB 已插入","正在充电","链路已加密","标定有效","配对窗口已开启","HID 已订阅"};
-        const QStringList inactive={"USB 未插入","未充电","链路未加密","尚未标定","当前未收到配对广播","HID 未订阅"};
         auto badge=[&](int i,const QString& text,const char* state){
             setDeviceStatus(icons[i], text, state);
         };
         const int state=quint8(s[3]),light=quint8(s[4]);
         badge(0,"设备 · "+states.value(state,"未知"),state==6?"error":state==4?"active":state<=5?"pending":"unknown");
-        for(int i=0;i<6;++i){
-            bool on=bits&(1<<i);
-            badge(i+1,on?active[i]:inactive[i],on?"active":"inactive");
-        }
-        badge(7,"指示灯 · "+led.value(light,"未知"),light==7?"error":light==5?"warning":light>7?"unknown":light?"active":"inactive");
+        const bool charging = bits & 0x02;
+        const bool full = bits & 0x40;
+        badge(1, full ? "电池已充满" : charging ? "正在充电" : "未充电",
+              full || charging ? "active" : "inactive");
+        badge(2, bits & 0x08 ? "标定有效" : "尚未标定", bits & 0x08 ? "active" : "inactive");
+        badge(3,"指示灯 · "+led.value(light,"未知"),light==7?"error":light==5?"warning":light>7?"unknown":light?"active":"inactive");
         const QStringList modes={"常亮单色","单色呼吸","单色呼吸波","静态彩虹","旋转彩虹","单色跟随倾斜","彩虹跟随倾斜"};
         QStringList magnets;
         for(int i=0;i<3;++i)magnets<<QString::number(real(r.config.mid(82+i*4,4)),'f',1);
@@ -950,6 +967,7 @@ public:
         for(int i=0;i<values.size();++i)values[i]->setText(readings[i]);
     };
     populate=[=,this](const DeviceSnapshot& r){
+        const bool usb = r.id.startsWith("usb:");
         if(r.config.isEmpty()){
             firmware->setText("—");
             ++informationGeneration;
@@ -961,15 +979,23 @@ public:
             const int ticket=++informationGeneration;
             serial->setText("读取中…");
             hardwareRevision->setText("读取中…");
+            // usb has no DIS, the firmware puts the revision at the end of the status snapshot
+            QString statusHardwareRevision;
+            if (r.status.size() >= 32) {
+                const QByteArray raw = r.status.mid(23, 9);
+                const int end = raw.indexOf('\0');
+                statusHardwareRevision = QString::fromLatin1(end >= 0 ? raw.left(end) : raw).trimmed();
+            }
             auto* lookup = new QFutureWatcher<DeviceDisValues>(this);
             connect(lookup, &QFutureWatcher<DeviceDisValues>::finished, this,
-                    [this, lookup, serial, hardwareRevision, ticket] {
+                    [this, lookup, serial, hardwareRevision, ticket, statusHardwareRevision] {
                 const auto info = lookup->result();
                 lookup->deleteLater();
                 if (ticket != informationGeneration)
                     return;
                 serial->setText(info.serial.isEmpty() ? "未读取到" : info.serial);
-                hardwareRevision->setText(info.hardwareRevision.isEmpty() ? "未读取到" : info.hardwareRevision);
+                const QString hardware = info.hardwareRevision.isEmpty() ? statusHardwareRevision : info.hardwareRevision;
+                hardwareRevision->setText(hardware.isEmpty() ? "未读取到" : hardware);
             });
             lookup->setFuture(QtConcurrent::run(readDeviceInformation, r.id));
         }
@@ -990,7 +1016,6 @@ public:
         pairingClock->stop();pairingNotice->hide();
         if(id!=r.id){stopSignalScan();signal->setText("—");signal->setToolTip({});}
         id=r.id;
-        const bool usb = id.startsWith("usb:");
         signalCaption->setText(usb ? "连接方式" : "蓝牙信号 (RSSI)");
         if (usb)
             signal->setText("USB");
@@ -1009,7 +1034,7 @@ public:
         renderOffsets(QSettings().value("view/degrees",false).toBool());
         showStatus(r);
         const auto& s=r.status;
-        const QString version=QString("%1.%2.%3").arg(quint8(s[0])).arg(quint8(s[1])).arg(quint8(s[2]));
+        const QString version=QString("v%1.%2.%3").arg(quint8(s[0])).arg(quint8(s[1])).arg(quint8(s[2]));
         firmware->setText(version);
         const QString feedback=pending==QByteArray(1,char(4))?"标定完成，已读取剩磁和六轴零点":pending.isEmpty()?"已同步设备配置":"设备已确认命令";
         message->setText(lighting?feedback+"　·　固件 "+version:feedback);

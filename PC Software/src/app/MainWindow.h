@@ -110,6 +110,9 @@ private:
     quint8 m_previousKeys = 0;
     void onTick();
     void setLinkStatus(bool connected, const QString& text);
+    void showBatteryReading(int percent, bool charging);
+    void refreshBattery();
+    bool m_batteryReadPending = false;
 
     QStackedWidget*       m_stack     = nullptr;
     QLabel*               m_pageTitle = nullptr;

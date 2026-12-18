@@ -591,22 +591,9 @@ MainWindow::MainWindow(QWidget* parent)
     activateProfile(0);
     goTo(0);
     qApp->installEventFilter(this);
-    auto updateBattery=[this]{
-        if(!m_hasFrame || !m_usbDeviceId.isEmpty())return;
-        const int generation = m_lightGeneration;
-        readDeviceBattery(this,[this,generation](int percent,bool charging){
-            if(!m_hasFrame || generation != m_lightGeneration)return;
-            m_battText->setText(percent<0 ? "电量 —" : QString("%1%").arg(percent));
-            m_batteryIcon->setCharge(percent, charging);
-            m_battText->parentWidget()->setToolTip(QString("电量 %1%2\n%3").arg(percent<0?"未知":QString("%1%").arg(percent),charging?" · 充电中":"",m_linkLabel->text()));
-            const char* warning=charging?"":percent<0?"#84898a":percent<=10?"#ce4846":percent<=25?"#b86c20":"";
-            m_battText->setStyleSheet(*warning?QString("color:%1;").arg(warning):QString{});
-        });
-    };
     auto* batteryTimer=new QTimer(this);
-    connect(batteryTimer,&QTimer::timeout,this,updateBattery);
-    batteryTimer->start(60000);
-    QTimer::singleShot(3500,this,updateBattery);
+    connect(batteryTimer,&QTimer::timeout,this,&MainWindow::refreshBattery);
+    batteryTimer->start(10000);
 
     // ---- 设备与刷新 ----
     m_shared.open();          // 给插件读的共享内存
@@ -665,6 +652,7 @@ void MainWindow::connectDevice()
                 if (ok) {
                     syncLighting(++m_lightGeneration);
                     setLinkStatus(true, m_usbDeviceId.isEmpty() ? QStringLiteral("已连接") : QStringLiteral("USB 已连接"));
+                    refreshBattery();
                     return;
                 }
                 ++m_lightGeneration;
@@ -704,8 +692,10 @@ void MainWindow::syncLighting(int generation)
             QTimer::singleShot(5000,this,[this,generation]{syncLighting(generation);});
         } else {
             m_snapshot=snapshot;
-            if (!m_usbDeviceId.isEmpty() && snapshot.status.size() >= 7)
-                m_batteryIcon->setCharge(-1, (snapshot.status[6] & 2) != 0);
+            if (!m_usbDeviceId.isEmpty()) {
+                const auto [percent, charging] = usbBatteryReading(snapshot.status);
+                showBatteryReading(percent, charging);
+            }
             updateDeviceTitle();
             loadDeviceSnapshot(m_manageConfig,snapshot);
             loadDeviceSnapshot(m_light,snapshot);
@@ -908,6 +898,37 @@ void MainWindow::onTick()
         m_lastRateHz     = uint32_t(rate);
         if(m_rateValue)m_rateValue->setText(m_connected?QString("%1 Hz").arg(rate):"—");
     }
+}
+
+void MainWindow::refreshBattery()
+{
+    if (!m_connected || m_batteryReadPending)
+        return;
+    m_batteryReadPending = true;
+    const int generation = m_lightGeneration;
+    readDeviceBattery(this, m_usbDeviceId, [this, generation](int percent, bool charging) {
+        m_batteryReadPending = false;
+        if (!m_connected)
+            return;
+        if (generation != m_lightGeneration) {
+            refreshBattery();
+            return;
+        }
+        if (percent >= 0 || charging)
+            showBatteryReading(percent, charging);
+    });
+}
+
+void MainWindow::showBatteryReading(int percent, bool charging)
+{
+    const QString level = percent < 0 ? QStringLiteral("未知") : QString("%1%").arg(percent);
+    m_battText->setText(percent < 0 ? QStringLiteral("电量 —") : level);
+    m_batteryIcon->setCharge(percent, charging);
+    m_battText->parentWidget()->setToolTip(QString("电量 %1%2\n%3")
+        .arg(level, charging ? " · 充电中" : "", m_linkLabel->text()));
+    const char* warning = charging ? "" : percent < 0 ? "#84898a" :
+        percent <= 10 ? "#ce4846" : percent <= 25 ? "#b86c20" : "";
+    m_battText->setStyleSheet(*warning ? QString("color:%1;").arg(warning) : QString{});
 }
 
 void MainWindow::setLinkStatus(bool connected, const QString& text)
