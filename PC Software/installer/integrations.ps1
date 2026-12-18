@@ -1,0 +1,332 @@
+<#
+.SYNOPSIS
+Runtime integration management for Windows PowerShell 5.1.
+.DESCRIPTION
+Writes exactly one JSON object with installed, detected, path and message. Exit 0
+means the request completed, exit 1 means an error (possibly partial completion).
+PayloadDir defaults to this script's directory in the installed application.
+Target accepts an application executable or installation directory. Blender also
+accepts APPDATA/Blender Foundation/Blender/<major.minor>. programPath identifies
+the application executable or selected Blender user version directory. path
+identifies the integration payload.
+Blender installed means the addon files are present. Enabling requires Blender UI.
+#>
+[CmdletBinding()]
+param(
+    [string]$Application,
+    [string]$Action,
+    [string]$Target,
+    [string]$PayloadDir = $PSScriptRoot
+)
+
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$result = [ordered]@{ installed = $false; detected = $false; path = ''; programPath = ''; message = '' }
+$bases = @()
+
+function Open-Base([string]$Hive, [string]$View = 'Registry64') {
+    $b = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::$Hive, [Microsoft.Win32.RegistryView]::$View)
+    $script:bases += $b
+    return $b
+}
+function Read-Reg($Base, [string]$Key, [string]$Name = '') {
+    $k = $Base.OpenSubKey($Key)
+    if ($null -eq $k) { return $null }
+    try { return $k.GetValue($Name) } finally { $k.Dispose() }
+}
+function Write-Reg($Base, [string]$Key, [string]$Name, $Value, [string]$Kind = 'String') {
+    $k = $Base.CreateSubKey($Key)
+    try { $k.SetValue($Name, $Value, [Microsoft.Win32.RegistryValueKind]::$Kind) } finally { $k.Dispose() }
+}
+function Hash([string]$Path) {
+    if (!$Path) { return '' }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
+    return ''
+}
+function Is-Navlib([string]$Path) {
+    if (!$Path) { return $false }
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $s = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path))
+    return $s.Contains('OrbiNavlibWindow') -and $s.Contains('OrbiNavlib.log')
+}
+function Is-Addon([string]$Directory) {
+    $p = Join-Path $Directory '__init__.py'
+    if (!(Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
+    $s = [IO.File]::ReadAllText($p)
+    return $s -match '(?s)\bbl_info\s*=\s*\{[^}]*["'']name["'']\s*:\s*["'']Orbi 3D Mouse["'']' -and
+        $s -match '(?s)\bbl_info\s*=\s*\{[^}]*["'']author["'']\s*:\s*["'']Orbi["'']'
+}
+function Find-Exe([string]$Location, [string]$Name) {
+    if (!$Location) { return '' }
+    $Location = [Environment]::ExpandEnvironmentVariables($Location.Trim('"'))
+    if (Test-Path -LiteralPath $Location -PathType Leaf) {
+        if ([IO.Path]::GetFileName($Location) -ieq $Name) { return [IO.Path]::GetFullPath($Location) }
+        return ''
+    }
+    foreach ($relative in @($Name, "bin\$Name")) {
+        $p = Join-Path $Location $relative
+        if (Test-Path -LiteralPath $p -PathType Leaf) { return [IO.Path]::GetFullPath($p) }
+    }
+    return ''
+}
+function Detect-Exe([string]$Name) {
+    foreach ($hive in @('LocalMachine', 'CurrentUser')) {
+        foreach ($view in @('Registry64', 'Registry32')) {
+            $b = Open-Base $hive $view
+            $u = $b.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall')
+            if ($null -eq $u) { continue }
+            try {
+                foreach ($child in $u.GetSubKeyNames()) {
+                    $k = $u.OpenSubKey($child)
+                    if ($null -eq $k) { continue }
+                    try {
+                        if ([string]$k.GetValue('DisplayName') -notmatch [regex]::Escape($Application)) { continue }
+                        $p = Find-Exe ([string]$k.GetValue('InstallLocation')) $Name
+                        if (!$p) {
+                            $icon = [string]$k.GetValue('DisplayIcon')
+                            $icon = $icon -replace ',\s*-?\d+$', ''
+                            $p = Find-Exe $icon $Name
+                        }
+                        if ($p) { return $p }
+                    } finally { $k.Dispose() }
+                }
+            } finally { $u.Dispose() }
+        }
+    }
+    $patterns = switch ($Application) {
+        'KiCad' { @('KiCad\*\bin\kicad.exe', 'KiCad\bin\kicad.exe') }
+        'SolidWorks' { @('SOLIDWORKS Corp\SOLIDWORKS*\SLDWORKS.exe', 'SOLIDWORKS*\SLDWORKS.exe') }
+        'Blender' { @('Blender Foundation\Blender*\blender.exe', 'Blender*\blender.exe') }
+    }
+    foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
+        foreach ($prefix in @('', 'Program Files', 'Program Files (x86)')) {
+            foreach ($pattern in $patterns) {
+                $p = Join-Path (Join-Path $drive.Root $prefix) $pattern
+                $found = Get-Item -Path $p -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+                if ($found) { return $found.FullName }
+            }
+        }
+    }
+    return ''
+}
+
+try {
+    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender')) { throw 'Application must be SolidWorks, KiCad or Blender.' }
+    if ($Action -notin @('Status', 'Install', 'Remove')) { throw 'Action must be Status, Install or Remove.' }
+    $PayloadDir = [IO.Path]::GetFullPath($PayloadDir)
+    $lm = Open-Base 'LocalMachine'
+    $cu = Open-Base 'CurrentUser'
+    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } }
+    $userVersion = ''
+    if ($Application -eq 'Blender' -and $Target -and (Test-Path -LiteralPath $Target -PathType Container)) {
+        $full = [IO.Path]::GetFullPath($Target).TrimEnd('\')
+        $blenderRoot = [IO.Path]::GetFullPath((Join-Path $env:APPDATA 'Blender Foundation\Blender')).TrimEnd('\')
+        if ((Split-Path $full -Parent) -ieq $blenderRoot -and (Split-Path $full -Leaf) -match '^\d+\.\d+$') { $userVersion = $full }
+    }
+    $exe = ''
+    if (!$userVersion) {
+        if ($Target) {
+            $exe = Find-Exe $Target $exeName
+            if (!$exe) { throw "Target must contain $exeName. Blender also accepts its APPDATA user version directory." }
+        } else { $exe = Detect-Exe $exeName }
+    }
+    $result.detected = [bool]($exe -or $userVersion)
+    $result.path = $exe
+    $result.programPath = if ($exe) { $exe } elseif ($userVersion) { $userVersion } else { '' }
+
+    switch ($Application) {
+        'KiCad' {
+            $marker = Join-Path $PayloadDir 'kicad-navlib.txt'
+            $versionMarker = Join-Path $PayloadDir 'created-3dx-version.txt'
+            $lines = @()
+            if (Test-Path -LiteralPath $marker) { $lines = @(Get-Content -LiteralPath $marker) }
+            $dll = ''
+            if ($exe) { $dll = Join-Path (Split-Path $exe) 'TDxNavLib.dll' }
+            if (!$Target -and $lines.Count -gt 0) { $dll = $lines[0].Trim() }
+            if ($dll -and [IO.Path]::GetFileName($dll) -ine 'TDxNavLib.dll') { throw 'Invalid KiCad ownership marker.' }
+            $result.path = $dll
+            if ($Action -ne 'Status' -and $Target -and $lines.Count -gt 0 -and $lines[0] -ine $dll) {
+                throw 'The KiCad marker belongs to a different installation. Remove that integration first.'
+            }
+            $source = Join-Path $PayloadDir 'TDxNavLib.dll'
+            $hash = Hash $dll
+            $owned = $hash -and ($hash -eq (Hash $source))
+            if ($lines.Count -gt 1 -and $lines[0] -ieq $dll) {
+                $owned = $owned -or ($hash -and $hash -eq $lines[1])
+            } elseif (Is-Navlib $dll) { $owned = $true }
+            $key = 'Software\3Dconnexion\3DxSoftware'
+            if ($Action -eq 'Install') {
+                if (!$exe) { throw 'KiCad was not detected. Select kicad.exe or its installation directory.' }
+                if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Payload TDxNavLib.dll is missing.' }
+                if ($lines.Count -gt 0 -and $lines[0] -ine $dll -and (Test-Path -LiteralPath $lines[0])) { throw 'Remove the integration from the previously recorded KiCad directory first.' }
+                if ($hash -and !$owned) {
+                    if (Test-Path -LiteralPath "$dll.orbibak") {
+                        if ($hash -ne (Hash "$dll.orbibak")) { throw 'Existing KiCad DLL differs from its backup. Resolve the backup before installing.' }
+                    } else { Copy-Item -LiteralPath $dll -Destination "$dll.orbibak" }
+                }
+                [IO.File]::WriteAllText($marker, "$dll`r`n$(Hash $source)")
+                Copy-Item -LiteralPath $source -Destination $dll -Force
+                if ($null -eq (Read-Reg $lm $key 'Version')) {
+                    [IO.File]::WriteAllText($versionMarker, '1')
+                    Write-Reg $lm $key 'Version' '10.9.15'
+                }
+                $owned = $true
+            }
+            if ($Action -eq 'Remove') {
+                if ($hash -and !$owned) { throw 'KiCad DLL ownership could not be verified. Replacement DLL and backup preserved.' }
+                if ($dll -and (Test-Path -LiteralPath "$dll.orbibak") -and !(Is-Navlib "$dll.orbibak")) {
+                    Copy-Item -LiteralPath "$dll.orbibak" -Destination $dll -Force
+                    Remove-Item -LiteralPath "$dll.orbibak"
+                } elseif ($owned) { Remove-Item -LiteralPath $dll }
+                if ((Test-Path -LiteralPath $versionMarker) -and (Read-Reg $lm $key 'Version') -ceq '10.9.15') {
+                    $k = $lm.OpenSubKey($key, $true)
+                    try { $k.DeleteValue('Version', $false) } finally { $k.Dispose() }
+                }
+                foreach ($p in @($marker, $versionMarker)) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p } }
+                $owned = $false
+            }
+            $result.installed = [bool]($owned -and (Read-Reg $lm $key 'Version'))
+            $result.message = if ($Action -eq 'Remove') { 'Orbi KiCad integration removed. Any original DLL was restored.' } elseif ($result.installed) { 'Orbi NavLib is present and the required 3Dx Version value exists. Restart KiCad.' } elseif ($owned) { 'Orbi NavLib is present but the required HKLM 3Dx Version value is missing.' } else { 'Orbi NavLib is absent or its ownership is unverified.' }
+        }
+        'SolidWorks' {
+            $guid = '{7E4F2A91-3B5C-4D8E-9A1F-6C2D8B0E5F37}'
+            $cls = "Software\Classes\CLSID\$guid"
+            $addin = "Software\SolidWorks\Addins\$guid"
+            $startup = "Software\SolidWorks\AddInsStartup\$guid"
+            $dll = Join-Path $PayloadDir 'Orbi-SolidWorks.dll'
+            $rows = @(
+                @($cls, '', 'Orbi 3D Mouse', 'String'),
+                @("$cls\InprocServer32", '', $dll, 'String'),
+                @("$cls\InprocServer32", 'ThreadingModel', 'Apartment', 'String'),
+                @("$cls\ProgID", '', 'Orbi.SwAddin.1', 'String'),
+                @("$cls\VersionIndependentProgID", '', 'Orbi.SwAddin', 'String'),
+                @("$cls\TypeLib", '', '{C71C31CD-898C-11D4-AEF6-00C04F603FAF}', 'String'),
+                @('Software\Classes\Orbi.SwAddin.1\CLSID', '', $guid, 'String'),
+                @('Software\Classes\Orbi.SwAddin\CLSID', '', $guid, 'String'),
+                @($addin, '', 1, 'DWord'), @($addin, 'Title', 'Orbi 3D Mouse', 'String'),
+                @($addin, 'Description', 'Orbi SpaceMouse integration', 'String'),
+                @($addin, 'DesktopAddinType', 2, 'DWord'), @($addin, '3DExperienceAddinType', 2, 'DWord')
+            )
+            if ($Action -ne 'Status') {
+                foreach ($row in $rows) {
+                    $old = Read-Reg $lm $row[0] $row[1]
+                    if ($row[0] -eq "$cls\InprocServer32" -and $old -and
+                        [IO.Path]::GetFileName([string]$old) -ieq 'Orbi-SolidWorks.dll' -and
+                        (Test-Path -LiteralPath ([string]$old) -PathType Leaf)) {
+                        continue
+                    }
+                    if ($null -ne $old -and [string]$old -ine [string]$row[2]) { throw "Conflicting SolidWorks registration at $($row[0])." }
+                }
+                if ($Action -eq 'Install') {
+                    if (!(Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'Payload Orbi-SolidWorks.dll is missing.' }
+                    foreach ($row in $rows) { Write-Reg $lm $row[0] $row[1] $row[2] $row[3] }
+                    $k = $lm.CreateSubKey("$cls\Programmable"); $k.Dispose()
+                    Write-Reg $cu $startup '' 1 'DWord'
+                } else {
+                    foreach ($row in $rows) {
+                        $k = $lm.OpenSubKey($row[0], $true)
+                        if ($k) { try { $k.DeleteValue($row[1], $false) } finally { $k.Dispose() } }
+                    }
+                    # Delete only empty keys, preserving unknown values and children.
+                    $keys = @($rows | ForEach-Object { $_[0] }) + @("$cls\Programmable", 'Software\Classes\Orbi.SwAddin.1', 'Software\Classes\Orbi.SwAddin')
+                    foreach ($key in ($keys | Sort-Object Length -Descending -Unique)) {
+                        $k = $lm.OpenSubKey($key)
+                        if ($k) {
+                            $empty = $k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0; $k.Dispose()
+                            if ($empty) { $lm.DeleteSubKey($key, $false) }
+                        }
+                    }
+                    if ((Read-Reg $cu $startup) -eq 1) {
+                        $k = $cu.OpenSubKey($startup, $true)
+                        try { $k.DeleteValue('', $false) } finally { $k.Dispose() }
+                    }
+                }
+            }
+            $registeredDll = [string](Read-Reg $lm "$cls\InprocServer32")
+            $complete = $registeredDll -and
+                [IO.Path]::GetFileName($registeredDll) -ieq 'Orbi-SolidWorks.dll' -and
+                (Test-Path -LiteralPath $registeredDll -PathType Leaf)
+            foreach ($row in $rows) {
+                if ($row[0] -eq "$cls\InprocServer32") { continue }
+                if ($row[0] -eq $addin -and $row[1] -eq 'Description') { continue }
+                if ([string](Read-Reg $lm $row[0] $row[1]) -ine [string]$row[2]) { $complete = $false }
+            }
+            $result.installed = [bool]($complete -and (Read-Reg $cu $startup) -eq 1)
+            $result.message = if ($result.installed) { 'Orbi add-in is registered in the 64-bit registry with startup enabled for this user. Restart SolidWorks.' } elseif ($Action -eq 'Remove') { 'Orbi SolidWorks registration removed.' } else { 'Orbi registry entries, registered DLL or current-user startup are missing or invalid.' }
+        }
+        'Blender' {
+            if (!$userVersion -and $exe) {
+                $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+                $version = ''
+                if ($info.FileVersion -match '(\d+)\.(\d+)') { $version = "$($Matches[1]).$([int]$Matches[2])" }
+                if (!$version) {
+                    $sibling = @(Get-ChildItem -LiteralPath (Split-Path $exe) -Directory | Where-Object Name -Match '^\d+\.\d+$')
+                    if ($sibling.Count -eq 1) { $version = $sibling[0].Name }
+                }
+                if (!$version) { throw 'Cannot determine Blender version. Select its APPDATA user version directory.' }
+                $userVersion = Join-Path $env:APPDATA "Blender Foundation\Blender\$version"
+            }
+            if (!$userVersion) {
+                $result.message = 'Blender was not detected. Select blender.exe or its APPDATA user version directory.'
+                if ($Action -ne 'Status') { throw $result.message }
+                break
+            }
+            $addon = Join-Path $userVersion 'scripts\addons\orbi_3d_mouse'
+            $backup = "$addon.orbibak"
+            $result.path = $addon
+            if ($Action -eq 'Install') {
+                $zipPath = Join-Path $PayloadDir 'plugins\blender\Orbi-3D-Mouse.zip'
+                if (!(Test-Path -LiteralPath $zipPath)) { $zipPath = Join-Path $PayloadDir 'Orbi-3D-Mouse.zip' }
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $zip = [IO.Compression.ZipFile]::OpenRead($zipPath)
+                $stage = "$addon.stage-$([guid]::NewGuid().ToString('N'))"
+                $previous = ''
+                try {
+                    $allowed = @('orbi_3d_mouse/__init__.py', 'orbi_3d_mouse/README.md')
+                    if ($zip.Entries.Count -ne 2) { throw 'Blender archive must contain exactly the two expected files.' }
+                    foreach ($name in $allowed) {
+                        $entries = @($zip.Entries | Where-Object { $_.FullName -ceq $name })
+                        if ($entries.Count -ne 1 -or $entries[0].Length -gt 4MB) { throw 'Invalid Blender archive entry.' }
+                    }
+                    $null = New-Item -ItemType Directory -Path $stage
+                    foreach ($entry in $zip.Entries) { [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $stage ([IO.Path]::GetFileName($entry.FullName)))) }
+                    if (!(Is-Addon $stage)) { throw 'Payload bl_info does not identify the Orbi addon.' }
+                    if (Test-Path -LiteralPath $addon) {
+                        $previous = $backup
+                        if (Test-Path -LiteralPath $backup) {
+                            if (!(Is-Addon $addon)) { throw 'A Blender backup already exists and the current addon is unrecognized.' }
+                            $previous = "$stage.previous"
+                        }
+                        Move-Item -LiteralPath $addon -Destination $previous
+                    }
+                    try { Move-Item -LiteralPath $stage -Destination $addon } catch {
+                        if ($previous -and (Test-Path -LiteralPath $previous) -and !(Test-Path -LiteralPath $addon)) { Move-Item -LiteralPath $previous -Destination $addon }
+                        throw
+                    }
+                    if ($previous -and $previous -ne $backup) { Remove-Item -LiteralPath $previous -Recurse -Force }
+                } finally {
+                    $zip.Dispose()
+                    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+                }
+            }
+            if ($Action -eq 'Remove') {
+                if (Test-Path -LiteralPath $addon) {
+                    if (!(Is-Addon $addon)) { throw 'Existing addon bl_info does not identify Orbi. Directory preserved.' }
+                    Remove-Item -LiteralPath $addon -Recurse -Force
+                }
+                if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $addon }
+            }
+            $result.installed = [bool](Is-Addon $addon)
+            $result.message = if ($Action -eq 'Remove') { 'Orbi addon removed and any prior addon restored. Restart Blender.' } elseif ($result.installed) { 'Orbi addon files are present. Restart Blender and enable Orbi 3D Mouse in Preferences > Add-ons. Enablement cannot be verified by this helper.' } else { 'Orbi addon files are absent from the selected Blender user version.' }
+        }
+    }
+    $code = 0
+} catch {
+    $result.message = $_.Exception.Message
+    $code = 1
+} finally {
+    foreach ($b in $bases) { $b.Dispose() }
+}
+$result | ConvertTo-Json -Compress
+exit $code

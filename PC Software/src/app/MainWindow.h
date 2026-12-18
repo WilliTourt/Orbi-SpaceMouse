@@ -35,6 +35,7 @@ class ShortcutRecorder;
 class QButtonGroup;
 class QVariantAnimation;
 class QPropertyAnimation;
+class QSystemTrayIcon;
 
 class MainWindow : public QMainWindow
 {
@@ -43,6 +44,8 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
+    void enableTray();
+    void restoreWindow();
 
     // 供无头截图 / 自动化使用
     Q_INVOKABLE void switchToPage(int index) { goTo(index); }
@@ -52,6 +55,8 @@ public:
 
 private:
 
+    void closeEvent(QCloseEvent* event) override;
+    QSystemTrayIcon* m_tray = nullptr;
     bool eventFilter(QObject* watched,QEvent* event) override;
     QWidget* m_blankTarget=nullptr;
     QPoint m_blankPress;

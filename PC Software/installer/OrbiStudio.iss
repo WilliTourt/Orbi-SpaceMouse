@@ -1,4 +1,4 @@
-[Setup]
+﻿[Setup]
 AppId={{5DBB6E13-3F9C-4609-AB47-EF6C6661B35C}
 AppName=Orbi Studio
 AppVersion={#OrbiVersion}
@@ -15,10 +15,15 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 RestartApplications=no
+ShowLanguageDialog=no
+SetupLogging=yes
 WizardStyle=modern
 OutputDir={#OutputPath}
 OutputBaseFilename=OrbiStudio-{#OrbiVersion}-windows-x64-setup
 SolidCompression=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "{#StagePath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -28,7 +33,6 @@ Source: "{#StagePath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 #define SolidWorksAddin "Software\SolidWorks\Addins\" + SolidWorksClsid
 
 [Registry]
-; ---- SolidWorks 插件（机器级）----
 Root: HKLM; Subkey: "{#SolidWorksClass}"; ValueType: string; ValueData: "Orbi 3D Mouse"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "{#SolidWorksClass}\InprocServer32"; ValueType: string; ValueData: "{app}\Orbi-SolidWorks.dll"
 Root: HKLM; Subkey: "{#SolidWorksClass}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
@@ -46,20 +50,18 @@ Root: HKLM; Subkey: "{#SolidWorksAddin}"; ValueType: string; ValueName: "Descrip
 Root: HKLM; Subkey: "{#SolidWorksAddin}"; ValueType: dword; ValueName: "DesktopAddinType"; ValueData: "2"
 Root: HKLM; Subkey: "{#SolidWorksAddin}"; ValueType: dword; ValueName: "3DExperienceAddinType"; ValueData: "2"
 
-; 让 SOLIDWORKS 启动时自动加载这个插件（用户级，卸载时删掉这个值）
 Root: HKCU; Subkey: "Software\SolidWorks\AddInsStartup\{#SolidWorksClsid}"; ValueType: dword; ValueData: "1"; Flags: uninsdeletevalue
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "kicadnavlib"; Description: "为 KiCad 启用原生 3D 导航（复制 TDxNavLib.dll 到 KiCad 目录）"; GroupDescription: "额外集成"; Flags: checkedonce
 
 [Icons]
 Name: "{group}\Orbi Studio"; Filename: "{app}\OrbiStudio.exe"; WorkingDir: "{app}"
+Name: "{group}\Blender Plugin"; Filename: "{app}\plugins\blender"
 Name: "{autodesktop}\Orbi Studio"; Filename: "{app}\OrbiStudio.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-; TDxInput 兼容层：只写 HKCU，不需要额外权限
-Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\OrbiTdxInput.dll"""; StatusMsg: "注册 TDxInput 兼容层..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\OrbiTdxInput.dll"""; StatusMsg: "Registering TDxInput compatibility layer..."; Flags: runhidden waituntilterminated
 Filename: "{app}\OrbiStudio.exe"; Description: "Launch Orbi Studio"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -67,15 +69,14 @@ Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\OrbiTdxInput.dll"""; 
 
 [UninstallDelete]
 Type: files; Name: "{app}\kicad-navlib.txt"
+Type: files; Name: "{app}\kicad-navlib.sha256"
+Type: files; Name: "{app}\kicad-integration.log"
 Type: files; Name: "{app}\created-3dx-version.txt"
 
 [Code]
 var
-  KiCadBin: String;
-  CreatedVersionKey: Boolean;
+  IntegrationResult: String;
 
-// 在某个基目录下找 <版本>\bin\kicad.exe
-// 找 KiCad 的 bin 目录：卸载项 → 盘符 × 常见目录 × 版本号
 function FindKiCadBin: String;
 var
   Names: TArrayOfString;
@@ -92,7 +93,6 @@ begin
   Versions[4] := '7.0';
   Versions[5] := '6.0';
 
-  // 1) 卸载项里的 InstallLocation
   Roots[0] := HKLM;
   Roots[1] := HKCU;
   for R := 0 to 1 do
@@ -119,7 +119,6 @@ begin
     end;
   end;
 
-  // 2) 常见安装位置（KiCad 允许装在 D:\KiCad\10.0 这种地方）
   for I := Ord('C') to Ord('Z') do
   begin
     Drive := Chr(I) + ':';
@@ -151,90 +150,166 @@ begin
   end;
 end;
 
-// KiCad 只有在 HKLM 里看到 3Dconnexion 的版本号才会去加载 navlib，
-// 没装 3DxWare 的机器需要补这个键。只在我们创建时记录，卸载时删掉。
+// Older releases have no ownership hash. Recognize their two embedded identifiers.
+function IsOrbiNavlib(const FileName: String): Boolean;
+var
+  Contents: AnsiString;
+begin
+  Result := False;
+  if LoadStringFromFile(FileName, Contents) then
+    Result := (Pos('OrbiNavlibWindow', Contents) > 0) and
+              (Pos('OrbiNavlib.log', Contents) > 0);
+end;
+
+procedure ReportIntegration(const Message: String);
+begin
+  IntegrationResult := 'KiCad integration: ' + Message;
+  Log(IntegrationResult);
+  if not SaveStringToFile(ExpandConstant('{app}\kicad-integration.log'),
+      IntegrationResult + #13#10, True) then
+    Log('Could not write the KiCad integration result log.');
+end;
+
 procedure EnsureKiCadDriverVersion;
 begin
   if RegValueExists(HKLM, 'Software\3Dconnexion\3DxSoftware', 'Version') then
     Exit;
-  if RegWriteStringValue(HKLM, 'Software\3Dconnexion\3DxSoftware', 'Version', '10.9.15') then
+  // Record ownership before changing the registry.
+  if not SaveStringToFile(ExpandConstant('{app}\created-3dx-version.txt'), '1', False) then
   begin
-    CreatedVersionKey := True;
-    SaveStringToFile(ExpandConstant('{app}\created-3dx-version.txt'), '1', False);
+    ReportIntegration('DLL installed, but driver version ownership could not be recorded.');
+    Exit;
+  end;
+  if not RegWriteStringValue(HKLM, 'Software\3Dconnexion\3DxSoftware', 'Version', '10.9.15') then
+  begin
+    DeleteFile(ExpandConstant('{app}\created-3dx-version.txt'));
+    ReportIntegration('DLL installed, but the driver version could not be registered.');
   end;
 end;
 
 procedure CopyNavlibToKiCad;
 var
-  Source, Target: String;
+  Source, Target, Backup, KiCadBin: String;
 begin
-  Source := ExpandConstant('{app}\TDxNavLib.dll');
-  if not FileExists(Source) then
-    Exit;
-
   KiCadBin := FindKiCadBin;
   if KiCadBin = '' then
   begin
-    MsgBox('没有找到 KiCad 安装目录，navlib 兼容层没有安装。' + #13#10 +
-           '可以先正常运行 Orbi Studio，等装了 KiCad 再重装一次本软件。', mbInformation, MB_OK);
+    ReportIntegration('Skipped because KiCad was not detected.');
     Exit;
   end;
-
-  Target := AddBackslash(KiCadBin) + 'TDxNavLib.dll';
-  if FileExists(Target) then
+  Source := ExpandConstant('{app}\TDxNavLib.dll');
+  if not FileExists(Source) then
   begin
-    // 已经有同名文件（可能是 3Dconnexion 官方的或之前装的），先备份
-    if not FileExists(Target + '.orbibak') then
-      CopyFile(Target, Target + '.orbibak', False);
+    ReportIntegration('Failed because the bundled TDxNavLib.dll is missing.');
+    Exit;
   end;
-
+  Target := AddBackslash(KiCadBin) + 'TDxNavLib.dll';
+  Backup := Target + '.orbibak';
+  if FileExists(Target) and not IsOrbiNavlib(Target) then
+  begin
+    if FileExists(Backup) then
+    begin
+      // A different original requires manual resolution to preserve both files.
+      if GetSHA256OfFile(Target) <> GetSHA256OfFile(Backup) then
+      begin
+        ReportIntegration('Skipped because an existing backup differs from ' + Target + '.');
+        Exit;
+      end;
+    end
+    else if not CopyFile(Target, Backup, True) then
+    begin
+      ReportIntegration('Failed to back up ' + Target + '. Close KiCad and run Setup again.');
+      Exit;
+    end;
+  end;
+  // Keep the legacy marker as one path for the runtime integration helper.
+  if not SaveStringToFile(ExpandConstant('{app}\kicad-navlib.txt'),
+      Target, False) then
+  begin
+    ReportIntegration('Failed to record ownership for ' + Target + '.');
+    Exit;
+  end;
+  if not SaveStringToFile(ExpandConstant('{app}\kicad-navlib.sha256'),
+      GetSHA256OfFile(Source), False) then
+    Log('Could not record the KiCad DLL hash. Legacy ownership detection will be used.');
   if not CopyFile(Source, Target, False) then
   begin
-    MsgBox('复制 TDxNavLib.dll 到 KiCad 失败：' + #13#10 + Target + #13#10 +
-           '请先关闭 KiCad 再重装。', mbError, MB_OK);
+    ReportIntegration('Failed to copy to ' + Target + '. Close KiCad and run Setup again.');
     Exit;
   end;
-
-  SaveStringToFile(ExpandConstant('{app}\kicad-navlib.txt'), Target, False);
+  ReportIntegration('Installed in ' + KiCadBin + '.');
   EnsureKiCadDriverVersion;
 end;
 
 procedure RemoveNavlibFromKiCad;
 var
-  Marker, Target: String;
+  Target, Backup, Version: String;
+  ExpectedHash: AnsiString;
   Lines: TArrayOfString;
+  Owned: Boolean;
 begin
-  Marker := ExpandConstant('{app}\kicad-navlib.txt');
-  if not LoadStringsFromFile(Marker, Lines) then
-    Exit;
-  if GetArrayLength(Lines) = 0 then
-    Exit;
-
-  Target := Lines[0];
-  if FileExists(Target) then
-    DeleteFile(Target);
-
-  // 有备份就还原（3Dconnexion 官方的 navlib）
-  if FileExists(Target + '.orbibak') then
-  begin
-    CopyFile(Target + '.orbibak', Target, False);
-    DeleteFile(Target + '.orbibak');
-  end;
+  if LoadStringsFromFile(ExpandConstant('{app}\kicad-navlib.txt'), Lines) then
+    if GetArrayLength(Lines) > 0 then
+    begin
+      Target := Lines[0];
+      Backup := Target + '.orbibak';
+      Owned := False;
+      if FileExists(Target) then
+      begin
+        if LoadStringFromFile(ExpandConstant('{app}\kicad-navlib.sha256'), ExpectedHash) then
+          Owned := CompareText(GetSHA256OfFile(Target), Trim(String(ExpectedHash))) = 0;
+        // The runtime helper may update the DLL independently of this hash.
+        if not Owned then
+          Owned := IsOrbiNavlib(Target);
+      end;
+      if Owned or not FileExists(Target) then
+      begin
+        if FileExists(Backup) and not IsOrbiNavlib(Backup) then
+        begin
+          if CopyFile(Backup, Target, False) then
+          begin
+            Log('Restored KiCad DLL from ' + Backup);
+            if not DeleteFile(Backup) then
+              Log('Could not remove the restored KiCad backup: ' + Backup);
+          end
+          else
+            Log('Could not restore KiCad DLL. Backup retained at ' + Backup);
+        end
+        else if Owned then
+        begin
+          if not DeleteFile(Target) then
+            Log('Could not remove Orbi KiCad DLL: ' + Target);
+        end;
+      end
+      else
+        Log('Preserved replacement KiCad DLL and backup at ' + Target);
+    end;
 
   if FileExists(ExpandConstant('{app}\created-3dx-version.txt')) then
-  begin
-    RegDeleteValue(HKLM, 'Software\3Dconnexion\3DxSoftware', 'Version');
-    DeleteFile(ExpandConstant('{app}\created-3dx-version.txt'));
-  end;
+    if RegQueryStringValue(HKLM, 'Software\3Dconnexion\3DxSoftware', 'Version', Version) then
+      if Version = '10.9.15' then
+        if not RegDeleteValue(HKLM, 'Software\3Dconnexion\3DxSoftware', 'Version') then
+          Log('Could not remove the Orbi-created driver version value.');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    if WizardIsTaskSelected('kicadnavlib') then
+    try
       CopyNavlibToKiCad;
+    except
+      ReportIntegration('Failed. ' + GetExceptionMessage);
+    end;
   end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (IntegrationResult <> '') then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 + #13#10 +
+      IntegrationResult + #13#10 +
+      'Details: ' + ExpandConstant('{app}\kicad-integration.log');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -245,10 +320,8 @@ begin
   if CurUninstallStep <> usUninstall then
     Exit;
 
-  // 1) KiCad 里的 navlib 兼容层：无条件移除，并还原原来的文件
   RemoveNavlibFromKiCad;
 
-  // 2) 临时日志
   TempDir := GetEnv('TEMP');
   if TempDir <> '' then
   begin
@@ -257,11 +330,12 @@ begin
     DeleteFile(AddBackslash(TempDir) + 'OrbiNavlib.log');
   end;
 
-  // 3) 配置：让用户选保留还是删掉
-  RemoveConfig := MsgBox('是否同时删除 Orbi 的配置和设置？' + #13#10 + #13#10 +
-                         '包含：手感参数、按键绑定、按应用配置、navlib 调参、界面主题。' + #13#10 +
-                         '选“否”会保留这些，下次安装直接沿用。',
-                         mbConfirmation, MB_YESNO) = IDYES;
+  RemoveConfig := False;
+  if not UninstallSilent then
+    RemoveConfig := MsgBox('Remove Orbi configuration and settings as well?' + #13#10 + #13#10 +
+      'This includes motion settings, button bindings, application profiles, navigation settings, and the interface theme.' + #13#10 +
+      'Choose No to keep these settings for a future installation.',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
   if not RemoveConfig then
     Exit;
 

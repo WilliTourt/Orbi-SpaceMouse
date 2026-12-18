@@ -26,11 +26,35 @@ if ($cache -match '(?m)^CMAKE_COMMAND:INTERNAL=(.+?\.exe)\r?$') {
     throw 'Cannot find CMake.'
 }
 
-$stage = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('orbi-stage-' + [guid]::NewGuid()))
+$stage = New-Item -ItemType Directory -Force -Path (Join-Path $build 'installer-stage')
 $output = Join-Path $build 'installer'
 try {
     & $cmake --install $build --config Release --prefix $stage.FullName
     if ($LASTEXITCODE) { throw 'CMake install failed.' }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'integrations.ps1') -Destination $stage.FullName -Force
+    $blenderSource = Join-Path $PSScriptRoot '..\src\plugins\blender'
+    $blenderZip = Join-Path $build 'Orbi-3D-Mouse.zip'
+    Add-Type -AssemblyName System.IO.Compression
+    $stream = [IO.File]::Open($blenderZip, [IO.FileMode]::Create)
+    $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($item in @(
+            @('orbi_3d_mouse\__init__.py', 'orbi_3d_mouse/__init__.py'),
+            @('README.md', 'orbi_3d_mouse/README.md')
+        )) {
+            $entryStream = $archive.CreateEntry($item[1]).Open()
+            try {
+                $bytes = [IO.File]::ReadAllBytes((Join-Path $blenderSource $item[0]))
+                $entryStream.Write($bytes, 0, $bytes.Length)
+            } finally { $entryStream.Dispose() }
+        }
+    } finally {
+        $archive.Dispose()
+        $stream.Dispose()
+    }
+    $blenderDestination = New-Item -ItemType Directory -Force -Path (Join-Path $stage.FullName 'plugins\blender')
+    Copy-Item -LiteralPath $blenderZip -Destination $blenderDestination.FullName -Force
+    Copy-Item -LiteralPath (Join-Path $blenderSource 'README.md') -Destination $blenderDestination.FullName -Force
     & $deploy --release --no-translations --no-compiler-runtime (Join-Path $stage.FullName 'OrbiStudio.exe')
     if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
     if (!(Test-Path (Join-Path $stage.FullName 'vcruntime140.dll'))) {
@@ -40,8 +64,8 @@ try {
     if ($LASTEXITCODE) { throw 'Installer compilation failed.' }
 } finally {
     $resolved = (Resolve-Path -LiteralPath $stage.FullName).Path
-    $temp = (Resolve-Path -LiteralPath $env:TEMP).Path.TrimEnd('\')
-    if ($resolved.StartsWith("$temp\orbi-stage-", [StringComparison]::OrdinalIgnoreCase)) {
-        Remove-Item -LiteralPath $resolved -Recurse -Force
+    $expected = [IO.Path]::GetFullPath((Join-Path $build 'installer-stage'))
+    if ($resolved -ine $expected) {
+        throw "Unexpected staging directory: $resolved"
     }
 }

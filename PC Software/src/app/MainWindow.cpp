@@ -1,5 +1,6 @@
 #include "HoverButton.h"
 #include "MainWindow.h"
+#include "ApplicationIntegrations.h"
 #include <QPainterPath>
 #include <QStackedLayout>
 #include "DeviceConfig.h"
@@ -12,6 +13,9 @@
 #include <QProgressBar>
 #include <QLineEdit>
 #include <QKeyEvent>
+#include <QCloseEvent>
+#include <QMenu>
+#include <QSystemTrayIcon>
 #include "ConfigComboBox.h"
 #include "ConfigSpinBox.h"
 #include "SegmentedChoice.h"
@@ -649,6 +653,50 @@ MainWindow::~MainWindow()
     m_dev.close();
 }
 
+void MainWindow::enableTray()
+{
+    if (m_tray || !QSystemTrayIcon::isSystemTrayAvailable())
+        return;
+
+    auto* menu = new QMenu(this);
+    auto* open = menu->addAction("打开窗口");
+    auto* quit = menu->addAction("退出程序");
+    m_tray = new QSystemTrayIcon(windowIcon(), this);
+    m_tray->setToolTip(windowTitle());
+    m_tray->setContextMenu(menu);
+
+    connect(open, &QAction::triggered, this, &MainWindow::restoreWindow);
+    connect(m_tray, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+            restoreWindow();
+    });
+    connect(quit, &QAction::triggered, this, [this] {
+        m_tray->hide();
+        QCoreApplication::quit();
+    });
+    m_tray->show();
+}
+
+void MainWindow::restoreWindow()
+{
+    setWindowState(windowState() & ~Qt::WindowMinimized);
+    show();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    if (m_tray && m_tray->isVisible() && QSystemTrayIcon::isSystemTrayAvailable()
+        && !qApp->isSavingSession()) {
+        event->ignore();
+        hide();
+        return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
 // ------------------------------------------------------------------ 设备
 
 void MainWindow::connectDevice()
@@ -1154,7 +1202,17 @@ QWidget* MainWindow::buildTopBar()
 
 QWidget* MainWindow::buildSettings(){
     auto* page=new QWidget;
-    auto* content=makeManagementSheet(page);
+    auto* columns=new QHBoxLayout(page);
+    columns->setContentsMargins(54,0,4,0);
+    columns->addStretch(1);
+    auto* scroll=new QScrollArea(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setMaximumWidth(640);
+    auto* content=new QWidget;
+    scroll->setWidget(content);
+    columns->addWidget(scroll,6);
+    columns->addStretch(1);
     auto* box=new QVBoxLayout(content);
     box->setContentsMargins(0,20,22,22);
     box->setSpacing(16);
@@ -1311,6 +1369,9 @@ QWidget* MainWindow::buildSettings(){
         setConfigDegrees(m_manageConfig,degrees);
         setConfigDegrees(m_light,degrees);
     });
+    box->addSpacing(18);
+    heading("应用集成");
+    box->addWidget(buildApplicationIntegrations(page));
     box->addStretch();
     return page;
 }

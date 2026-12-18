@@ -1,0 +1,256 @@
+#include "ApplicationIntegrations.h"
+#include "HoverButton.h"
+#include "StudioDialog.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QIcon>
+#include <QProcess>
+#include <QSettings>
+#include <QTimer>
+#include <QVBoxLayout>
+
+namespace {
+
+class IntegrationCard final : public QWidget
+{
+public:
+    explicit IntegrationCard(const QString& application, QWidget* parent)
+        : QWidget(parent), m_application(application)
+    {
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 8, 0, 12);
+        layout->setSpacing(6);
+        auto* heading = new QHBoxLayout;
+        heading->setSpacing(8);
+        m_icon = new QLabel;
+        const QString iconName = application == "SolidWorks" ? "solidworks"
+            : application == "KiCad" ? "kicad" : "blender";
+        m_icon->setPixmap(QIcon(":/art/" + iconName + ".png").pixmap(22, 22));
+        m_icon->setFixedSize(24, 24);
+        m_title = new QLabel(application);
+        m_title->setObjectName("ActionTitle");
+        m_status = new QLabel("正在检测…");
+        m_status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_status->setMinimumWidth(150);
+        m_status->setTextFormat(Qt::PlainText);
+        heading->addWidget(m_icon);
+        heading->addWidget(m_title);
+        heading->addStretch();
+        heading->addWidget(m_status);
+        const QString pathHint = QStringLiteral("程序位置：%1").arg(
+            QDir::toNativeSeparators(target()));
+        m_icon->setToolTip(pathHint);
+        m_title->setToolTip(pathHint);
+        layout->addLayout(heading);
+        m_message = new QLabel;
+        m_message->setWordWrap(true);
+        m_message->setTextFormat(Qt::PlainText);
+        layout->addWidget(m_message);
+        auto* row = new QHBoxLayout;
+        row->setSpacing(12);
+        auto addButton = [this, row](const QString& label) {
+            auto* button = new HoverButton(label);
+            button->setObjectName("Command");
+            row->addWidget(button);
+            return button;
+        };
+        auto* install = addButton("安装 / 修复");
+        auto* remove = addButton("移除集成");
+        auto* locate = addButton("选择程序");
+        auto* refresh = addButton("刷新状态");
+        row->addStretch();
+        layout->addLayout(row);
+        connect(install, &QPushButton::clicked, this, [this] { run("Install"); });
+        connect(remove, &QPushButton::clicked, this, [this] {
+            if (StudioDialog::question(this, "移除应用集成",
+                QStringLiteral("要移除 %1 的 Orbi 集成吗？").arg(m_application),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+                run("Remove");
+        });
+        connect(refresh, &QPushButton::clicked, this, [this] { run("Status"); });
+        connect(locate, &QPushButton::clicked, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this,
+                QStringLiteral("选择 %1 程序").arg(m_application), target(), "程序文件 (*.exe)");
+            if (path.isEmpty())
+                return;
+            QSettings().setValue(settingsKey(), path);
+            run("Status");
+        });
+        if (application == "Blender") {
+            auto* hint = new QLabel("安装后请在 Blender 偏好设置的插件列表中启用 Orbi 3D Mouse。");
+            hint->setWordWrap(true);
+            layout->addWidget(hint);
+        }
+        QTimer::singleShot(0, this, [this] { run("Status"); });
+    }
+
+private:
+    QString settingsKey() const { return "integrations/" + m_application + "/target"; }
+    QString target() const { return QSettings().value(settingsKey()).toString(); }
+    static QString quoted(QString value)
+    {
+        return "'" + value.replace("'", "''") + "'";
+    }
+
+    void run(const QString& action)
+    {
+        if (m_process)
+            return;
+        const auto payload = QCoreApplication::applicationDirPath();
+        QString helper = payload + "/integrations.ps1";
+        if (!QFileInfo::exists(helper))
+            helper = QDir(payload).absoluteFilePath("../installer/integrations.ps1");
+        if (!QFileInfo::exists(helper)) {
+            m_status->setText("找不到应用集成组件，请修复 Orbi Studio 安装。");
+            return;
+        }
+        QStringList arguments{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+            QDir::toNativeSeparators(helper), "-Application", m_application,
+            "-Action", action, "-PayloadDir", QDir::toNativeSeparators(payload)};
+        if (!target().isEmpty())
+            arguments << "-Target" << QDir::toNativeSeparators(target());
+        const bool elevated = action != "Status" && m_application != "Blender";
+        if (elevated) {
+            QStringList escaped;
+            for (const auto& value : arguments)
+                escaped << quoted("\"" + value + "\"");
+            const QString script = "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden "
+                "-Wait -PassThru -ArgumentList @(" + escaped.join(',') + "); exit $p.ExitCode";
+            const auto encoded = QByteArray(reinterpret_cast<const char*>(script.utf16()),
+                                             script.size() * 2).toBase64();
+            arguments = {"-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+                         QString::fromLatin1(encoded)};
+        }
+        m_status->setText(action == "Status" ? "正在检测…" : "正在更新集成…");
+        setEnabled(false);
+        m_process = new QProcess(this);
+        m_process->setProcessChannelMode(QProcess::MergedChannels);
+        connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                finish("无法启动应用集成组件。");
+        });
+        connect(m_process, &QProcess::finished, this,
+            [this, action](int exitCode, QProcess::ExitStatus exitStatus) {
+                const auto output = m_process->readAll();
+                const auto result = QJsonDocument::fromJson(output).object();
+                if (exitCode || exitStatus != QProcess::NormalExit) {
+                    auto message = result.value("message").toString();
+                    if (message.isEmpty())
+                        message = "操作未完成。请确认已授权，并关闭目标软件后重试。";
+                    finish(message);
+                    return;
+                }
+                if (action != "Status") {
+                    finish({});
+                    run("Status");
+                    return;
+                }
+                if (result.isEmpty()) {
+                    finish("无法读取集成状态。");
+                    return;
+                }
+                const bool installed = result.value("installed").toBool();
+                const bool detected = result.value("detected").toBool();
+                const QString state = installed ? "已安装集成"
+                    : detected ? "已检测到程序，尚未安装集成" : "未检测到程序";
+                auto path = result.value("programPath").toString();
+                if (path.isEmpty() && result.value("detected").toBool())
+                    path = target();
+                const auto message = translatedMessage(result.value("message").toString());
+                m_path = path;
+                const QString pathHint = path.isEmpty() ? "尚未检测到程序位置"
+                    : QStringLiteral("程序位置：%1").arg(QDir::toNativeSeparators(path));
+                m_icon->setToolTip(pathHint);
+                m_title->setToolTip(pathHint);
+                m_status->setText(state);
+                const bool dark = qApp->property("darkTheme").toBool();
+                const QString color = installed ? (dark ? "#74c69d" : "#21864a")
+                    : detected ? (dark ? "#f0bd60" : "#a66a00")
+                    : (dark ? "#f07878" : "#bd3540");
+                m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(color));
+                m_message->setText(message);
+                setEnabled(true);
+                m_process->deleteLater();
+                m_process = nullptr;
+            });
+        m_process->start("powershell.exe", arguments);
+    }
+
+    void finish(const QString& message)
+    {
+        m_process->deleteLater();
+        m_process = nullptr;
+        m_status->setText(message);
+        m_status->setStyleSheet("font-weight:700;color:#bd3540;");
+        m_message->clear();
+        setEnabled(true);
+    }
+
+    QString translatedMessage(const QString& message) const
+    {
+        if (message.contains("current-user startup") || message.contains("registration, payload DLL"))
+            return "Orbi 注册信息、插件文件或当前用户的启动加载设置缺失或与此版本不匹配。";
+        if (message.contains("Orbi add-in is registered"))
+            return "Orbi 插件已完成 64 位注册，并已为当前用户启用启动加载。请重启 SolidWorks。";
+        if (message.contains("Orbi NavLib is present and the required"))
+            return "Orbi NavLib 已安装，KiCad 所需的驱动版本信息也已就绪。请重启 KiCad。";
+        if (message.contains("Orbi NavLib is absent"))
+            return "未找到 Orbi 导航组件，或无法确认该文件属于 Orbi。";
+        if (message.contains("Orbi addon files are present"))
+            return "Orbi 插件文件已安装。请重启 Blender，并在偏好设置的插件列表中启用 Orbi 3D Mouse。";
+        if (message.contains("Orbi addon files are absent"))
+            return "所选 Blender 用户版本中尚未安装 Orbi 插件文件。";
+        if (message.contains("Blender was not detected"))
+            return "未检测到 Blender。请使用「选择程序」指定 blender.exe 或用户版本目录。";
+        if (message.contains("KiCad was not detected"))
+            return "未检测到 KiCad。请使用「选择程序」指定 kicad.exe 或安装目录。";
+        if (message.contains("Cannot determine Blender version"))
+            return "无法确定 Blender 版本，请选择 Blender 用户版本目录。";
+        if (message.contains("ownership could not be verified"))
+            return "无法确认导航文件归属，已保留现有文件及备份。";
+        if (message.contains("conflict") || message.contains("differs") || message.contains("unrecognized"))
+            return "检测到现有集成文件与备份不一致。为避免覆盖，操作已停止。";
+        if (message.contains("Orbi addon removed"))
+            return "Orbi 插件文件已移除。请重启 Blender。";
+        if (message.contains("registration removed"))
+            return "Orbi 集成注册信息已移除。";
+        if (message.contains("integration removed"))
+            return "Orbi KiCad 集成已移除，原有导航文件已恢复。";
+        if (message.contains("Invalid") || message.contains("must be"))
+            return "所选程序路径无效，请重新选择对应软件的程序或安装目录。";
+        return "集成检测或操作失败。请检查所选软件路径、安装状态和权限，然后重试。";
+    }
+
+    QString m_application;
+    QLabel* m_icon = nullptr;
+    QLabel* m_title = nullptr;
+    QLabel* m_status = nullptr;
+    QLabel* m_message = nullptr;
+    QString m_path;
+    QProcess* m_process = nullptr;
+};
+
+}
+
+QWidget* buildApplicationIntegrations(QWidget* parent)
+{
+    auto* page = new QWidget(parent);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 0, 12, 0);
+    layout->setSpacing(4);
+    auto* cards = new QWidget;
+    auto* cardsLayout = new QVBoxLayout(cards);
+    cardsLayout->setContentsMargins(0, 0, 0, 0);
+    cardsLayout->setSpacing(6);
+    for (const auto& application : {"SolidWorks", "KiCad", "Blender"})
+        cardsLayout->addWidget(new IntegrationCard(application, cards));
+    layout->addWidget(cards);
+    return page;
+}

@@ -731,7 +731,7 @@ public:
     for(int i=0;i<3;++i)numeric(QString("白平衡 · %1").arg(QStringList{"红","绿","蓝"}[i]),24+i,1,0,255,"");
     flags("板载指示灯",44,{"启用"});
     form=page("连接");
-    choice("HID 传输",45,{"自动","仅 BLE","仅 USB（当前固件未实现）"},false);
+    choice("HID 传输",45,{"自动","仅 BLE","仅 USB"},false);
     auto* name=new QLineEdit;
     name->setObjectName("DeviceNameInput");
     auto* nameField=new QWidget;
