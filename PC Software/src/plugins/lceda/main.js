@@ -1,6 +1,6 @@
 const TIMER_ID = "orbi-lceda-navigation";
 const SOCKET_ID = "orbi-lceda-bridge";
-const EXTENSION_VERSION = "0.1.20";
+const EXTENSION_VERSION = "0.1.22";
 const TAB_LISTENER_ID = "orbi-lceda-tab-lifecycle";
 const INPUT_TIMEOUT_MS = 120;
 const RECONNECT_MS = 1500;
@@ -17,7 +17,7 @@ export const { activate, deactivate, showStatus } = runtime;
 
 function createRuntime() {
   let running = false;
-  let busy = false;
+  let busyRevision = -1;
   let latestState = null;
   let bridgeConnected = false;
   let socketGeneration = 0;
@@ -33,6 +33,18 @@ function createRuntime() {
   let receiveCount = 0;
   let receiveError = "";
   let currentDocument = null;
+  let activeTab = null;
+
+  function setCurrentDocument(doc) {
+    if (currentDocument?.tabId !== doc?.tabId ||
+        currentDocument?.documentType !== doc?.documentType) {
+      nextCameraRead = 0;
+      nextViewportRead = 0;
+      lastViewResult = doc?.documentType === 15
+        ? "3D 预览：等待 Z 或旋转轴输入" : "等待轴输入";
+    }
+    currentDocument = doc;
+  }
 
   function movePointAround(point, target, axis, angle) {
     const x = point.x - target.x;
@@ -106,16 +118,16 @@ function createRuntime() {
     const [x, y, z] = axis;
     const nextX = viewport2D.x + x * 1200 * dt;
     // Map the device directions to LCEDA's 2D view center and zoom.
-    const nextY = viewport2D.y - y * 1200 * dt;
+    const nextY = viewport2D.y + y * 1200 * dt;
     const { fittedScale } = viewport2D;
     const nextScale = Math.max(fittedScale / 100, Math.min(fittedScale * 100,
-      viewport2D.scale * Math.exp(z * dt)));
+      viewport2D.scale * Math.exp(-z * dt)));
     viewOperation = "2D zoomTo";
     if (!Number.isFinite(nextScale) || nextScale <= 0) return;
     const result = await eda.dmt_EditorControl.zoomTo(nextX, nextY, nextScale, tabId);
+    if (!running || revision !== tabRevision) return;
     if (!result) { lastViewResult = "2D zoomTo returned no viewport bounds"; return; }
-    if (running && revision === tabRevision)
-      viewports2D.set(tabId, { x: nextX, y: nextY, scale: nextScale, fittedScale });
+    viewports2D.set(tabId, { x: nextX, y: nextY, scale: nextScale, fittedScale });
     lastViewResult = `2D zoomTo succeeded, center ${nextX.toFixed(2)}, ${nextY.toFixed(2)}`;
     return true;
   }
@@ -124,12 +136,13 @@ function createRuntime() {
     return point && [point.x, point.y, point.z].every(Number.isFinite);
   }
 
-  async function update3D(dt) {
+  async function update3D(dt, revision) {
     if (performance.now() < nextCameraRead ||
         !freshAxes()?.slice(2).some((value) => Math.abs(value) > 0.0001)) return;
     viewOperation = "3D getCamera";
     nextCameraRead = performance.now() + 250;
     const response = await eda.pcb_3DPreview.getCamera();
+    if (!running || revision !== tabRevision) return;
     // The installed editor can return the camera inside its RPC reply.
     const current = response && typeof response === "object" && "message" in response
       ? response.message : response;
@@ -146,43 +159,46 @@ function createRuntime() {
     const update = {};
     if ([rx, ry, rz].some((value) => Math.abs(value) > 0.0001)) {
       let position = movePointAround(current.position, current.target, "x", rx * dt);
-      position = movePointAround(position, current.target, "y", -ry * dt);
-      update.position = movePointAround(position, current.target, "z", -rz * dt);
+      position = movePointAround(position, current.target, "y", ry * dt);
+      update.position = movePointAround(position, current.target, "z", rz * dt);
     }
     // Use the viewer's zoom scale without moving the camera toward its target.
     if (Math.abs(z) > 0.0001 && Number.isFinite(current.scale) && current.scale > 0)
-      update.scale = Math.max(1e-5, current.scale * Math.exp(z * dt));
+      update.scale = Math.max(1e-5, current.scale * Math.exp(-z * dt));
     if (!update.position && !update.scale) return;
     viewOperation = "3D setCamera";
     await eda.pcb_3DPreview.setCamera(update);
-    lastViewResult = "3D setCamera 已调用";
+    if (running && revision === tabRevision) lastViewResult = "3D setCamera 已调用";
   }
 
   async function updateView() {
-    if (busy || !freshAxes()?.some((value) => Math.abs(value) > 0.0001)) return;
-    busy = true;
+    const revision = tabRevision;
+    if (busyRevision === revision || !freshAxes()?.some((value) => Math.abs(value) > 0.0001)) return;
+    busyRevision = revision;
     const now = performance.now();
     const dt = Math.min(Math.max((now-lastTime)/1000, 0), 0.05);
     lastTime = now;
     try {
       viewOperation = "getCurrentDocumentInfo";
-      const doc = await eda.dmt_SelectControl.getCurrentDocumentInfo();
-      if (currentDocument?.tabId !== doc?.tabId) {
-        nextCameraRead = 0;
-        nextViewportRead = 0;
-      }
-      currentDocument = doc;
+      // The switch event identifies the selected tab even while document focus
+      // still points at the previous editor.
+      const doc = activeTab ?? await eda.dmt_SelectControl.getCurrentDocumentInfo();
+      if (!running || revision !== tabRevision) return;
+      setCurrentDocument(doc);
       const axis = freshAxes();
       if (!axis?.some((value) => Math.abs(value) > 0.0001)) return;
       if ([1, 3, 4].includes(doc?.documentType))
         await update2D(doc, axis, dt);
       else if (doc?.documentType === 15)
-        await update3D(dt);
+        await update3D(dt, revision);
       else lastViewResult = `当前标签类型暂不支持: ${doc?.documentType ?? "unknown"}`;
     } catch (error) {
+      if (!running || revision !== tabRevision) return;
       lastViewResult = `视图 API 错误 (${viewOperation}): ${String(error)}`;
       eda.sys_Log.log(`[Orbi] View update failed: ${String(error)}`);
-    } finally { busy = false; }
+    } finally {
+      if (busyRevision === revision) busyRevision = -1;
+    }
   }
 
   function connectBridge() {
@@ -238,10 +254,18 @@ function createRuntime() {
     }
     running = true;
     lastTime = performance.now();
-    eda.dmt_Event.addEditorTabEventListener(TAB_LISTENER_ID, "all", (event, { tabId }) => {
-      tabRevision += 1;
-      nextViewportRead = 0;
+    eda.dmt_Event.addEditorTabEventListener(TAB_LISTENER_ID, "all", (event, tab) => {
+      const { tabId } = tab;
       if (event === "open" || event === "close") viewports2D.delete(tabId);
+      if (event === "toggle") {
+        ++tabRevision;
+        activeTab = tab;
+        setCurrentDocument(tab);
+      } else if (event === "close" && currentDocument?.tabId === tabId) {
+        ++tabRevision;
+        activeTab = null;
+        setCurrentDocument(null);
+      }
     });
     connectBridge();
     eda.sys_Timer.setIntervalTimer(TIMER_ID, 16, tick);
@@ -250,6 +274,8 @@ function createRuntime() {
   function stop() {
     running = false;
     ++tabRevision;
+    activeTab = null;
+    setCurrentDocument(null);
     eda.dmt_Event.removeEventListener(TAB_LISTENER_ID);
     viewports2D.clear();
     eda.sys_Timer.clearIntervalTimer(TIMER_ID);

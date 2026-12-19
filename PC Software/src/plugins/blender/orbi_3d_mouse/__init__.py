@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Orbi 3D Mouse",
     "author": "Orbi",
-    "version": (0, 1, 4),
+    "version": (0, 1, 5),
     "blender": (4, 5, 0),
     "location": "3D View > Sidebar > Orbi",
     "description": "Navigate using processed axes from Orbi Studio on Windows",
@@ -207,8 +207,8 @@ def update_enabled(self, context):
 def navigate(region, axes, dt, prefs):
     x, y, z, rx, ry, rz = axes
     # Match the device directions to Blender view-local navigation axes.
-    movement = Vector((x, -y, z))
-    rotation = Vector((rx, -ry, -rz))
+    movement = Vector((x, y, -z))
+    rotation = Vector((rx, ry, rz))
     orientation = region.view_rotation.copy()
     distance = max(region.view_distance, 0.001)
     if not region.lock_rotation:

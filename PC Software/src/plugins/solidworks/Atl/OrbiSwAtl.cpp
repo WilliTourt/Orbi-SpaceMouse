@@ -328,20 +328,20 @@ void COrbiSwAddin::updateView()
     if (hr == S_OK && (rx || ry)) {
         step = L"RotateAboutCenter";
         hr = moveView(view, kRotateAboutCenter, rx * kAxisSignRx * kRotationPerSecond * dt,
-                      ry * kRotationPerSecond * dt);
+                      -ry * kRotationPerSecond * dt);
     }
     if (hr == S_OK && rz) {
         step = L"RollBy";
-        hr = moveView(view, kRollBy, rz * kRotationPerSecond * dt);
+        hr = moveView(view, kRollBy, -rz * kRotationPerSecond * dt);
     }
     if (hr == S_OK && (x || y)) {
         step = L"TranslateBy";
         hr = moveView(view, kTranslateBy, x * kAxisSignX * kPanMetersPerSecond * dt,
-                      y * kPanMetersPerSecond * dt);
+                      -y * kPanMetersPerSecond * dt);
     }
     if (hr == S_OK && z) {
         step = L"ZoomByFactor";
-        hr = moveView(view, kZoomByFactor, std::exp(z * kZoomPerSecond * dt));
+        hr = moveView(view, kZoomByFactor, std::exp(-z * kZoomPerSecond * dt));
     }
 
     if (redrawAfterMotion) {

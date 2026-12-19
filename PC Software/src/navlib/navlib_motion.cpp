@@ -281,6 +281,14 @@ const Tuning& tuning()
     Tuning tune;   // 内置标定值（2026-12-11 实机测的）
     const std::string exeName = ownExecutable();
 
+    // KiCad calibration with device-wide inversion disabled.
+    if (exeName == "kicad.exe" || exeName == "pcbnew.exe" || exeName == "eeschema.exe") {
+        tune.sign[1] = 1;
+        tune.sign[2] = -1;
+        tune.sign[4] = 1;
+        tune.sign[5] = 1;
+    }
+
     // 有 ini 就用 ini 里的覆盖；没有就用代码里的默认值。
     // 默认值以代码为准，ini 只存用户改过的部分。
     if (!path.empty())
