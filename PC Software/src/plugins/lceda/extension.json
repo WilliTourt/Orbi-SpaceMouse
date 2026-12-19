@@ -1,0 +1,51 @@
+{
+  "name": "orbi-lceda-navigation",
+  "uuid": "ac587a764f3263636bd76e2eee2044c4",
+  "displayName": "Orbi 3D Mouse",
+  "description": "使用 Orbi 空间鼠标平移和缩放原理图与 PCB，并在 PCB 3D 预览中控制平移、缩放和旋转。项目仓库 https://github.com/WilliTourt/Orbi-SpaceMouse",
+  "version": "0.1.19",
+  "publisher": "WilliTourt",
+  "engines": { "eda": "^4.1.117" },
+  "license": "MIT",
+  "repository": {
+    "type": "github",
+    "url": "https://github.com/WilliTourt/Orbi-SpaceMouse"
+  },
+  "categories": "Other",
+  "keywords": ["Orbi", "3D Mouse", "PCB", "Schematic", "Navigation"],
+  "images": { "logo": "./images/logo.png" },
+  "homepage": "https://github.com/WilliTourt/Orbi-SpaceMouse",
+  "bugs": "",
+  "activationEvents": {
+    "onStartupFinished": true,
+    "onChangeAllowExternalInteractions": ["on", "off"]
+  },
+  "entry": "./dist/index",
+  "dependentExtensions": {},
+  "headerMenus": {
+    "sch": [{
+      "id": "orbi-lceda-sch",
+      "title": "Orbi 导航",
+      "menuItems": [
+        { "id": "orbi-start-sch", "title": "启动导航", "registerFn": "activate" },
+        { "id": "orbi-status-sch", "title": "连接状态", "registerFn": "showStatus" }
+      ]
+    }],
+    "pcb": [{
+      "id": "orbi-lceda-pcb",
+      "title": "Orbi 导航",
+      "menuItems": [
+        { "id": "orbi-start-pcb", "title": "启动导航", "registerFn": "activate" },
+        { "id": "orbi-status-pcb", "title": "连接状态", "registerFn": "showStatus" }
+      ]
+    }],
+    "pcbView": [{
+      "id": "orbi-lceda-pcb-view",
+      "title": "Orbi 导航",
+      "menuItems": [
+        { "id": "orbi-start-pcb-view", "title": "启动导航", "registerFn": "activate" },
+        { "id": "orbi-status-pcb-view", "title": "连接状态", "registerFn": "showStatus" }
+      ]
+    }]
+  }
+}

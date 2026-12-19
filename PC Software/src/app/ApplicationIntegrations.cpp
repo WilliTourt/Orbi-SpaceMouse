@@ -1,8 +1,11 @@
 #include "ApplicationIntegrations.h"
 #include "HoverButton.h"
+#include "AnimatedCheckBox.h"
+#include "MainWindow.h"
 #include "StudioDialog.h"
 
 #include <QCoreApplication>
+#include <QApplication>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -13,6 +16,7 @@
 #include <QIcon>
 #include <QProcess>
 #include <QSettings>
+#include <QCheckBox>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -31,7 +35,7 @@ public:
         heading->setSpacing(8);
         m_icon = new QLabel;
         const QString iconName = application == "SolidWorks" ? "solidworks"
-            : application == "KiCad" ? "kicad" : "blender";
+            : application == "KiCad" ? "kicad" : application == "Blender" ? "blender" : "kicad";
         m_icon->setPixmap(QIcon(":/art/" + iconName + ".png").pixmap(22, 22));
         m_icon->setFixedSize(24, 24);
         m_title = new QLabel(application);
@@ -116,7 +120,7 @@ private:
             "-Action", action, "-PayloadDir", QDir::toNativeSeparators(payload)};
         if (!target().isEmpty())
             arguments << "-Target" << QDir::toNativeSeparators(target());
-        const bool elevated = action != "Status" && m_application != "Blender";
+        const bool elevated = action != "Status" && m_application != "Blender" && m_application != "LCEDA Pro";
         if (elevated) {
             QStringList escaped;
             for (const auto& value : arguments)
@@ -158,8 +162,8 @@ private:
                 }
                 const bool installed = result.value("installed").toBool();
                 const bool detected = result.value("detected").toBool();
-                const QString state = installed ? "已安装集成"
-                    : detected ? "已检测到程序，尚未安装集成" : "未检测到程序";
+                const QString state = !detected ? "未检测到程序"
+                    : installed ? "已安装集成" : "已检测到程序，尚未安装集成";
                 auto path = result.value("programPath").toString();
                 if (path.isEmpty() && result.value("detected").toBool())
                     path = target();
@@ -175,7 +179,9 @@ private:
                     : detected ? (dark ? "#f0bd60" : "#a66a00")
                     : (dark ? "#f07878" : "#bd3540");
                 m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(color));
-                m_message->setText(message);
+                m_message->setText(!detected && installed
+                    ? QStringLiteral("检测到 Orbi 的 SolidWorks 注册信息，但没有找到 SolidWorks 主程序。")
+                    : message);
                 setEnabled(true);
                 m_process->deleteLater();
                 m_process = nullptr;
@@ -207,6 +213,10 @@ private:
             return "Orbi 插件文件已安装。请重启 Blender，并在偏好设置的插件列表中启用 Orbi 3D Mouse。";
         if (message.contains("Orbi addon files are absent"))
             return "所选 Blender 用户版本中尚未安装 Orbi 插件文件。";
+        if (message.contains("LCEDA Pro extension"))
+            return "LCEDA Pro 扩展已随 Orbi 安装包提供，请在扩展管理器中导入并启用。";
+        if (message.contains("LCEDA Pro was not detected"))
+            return "未检测到 LCEDA Pro，但仍可手动导入 Orbi 扩展。";
         if (message.contains("Blender was not detected"))
             return "未检测到 Blender。请使用「选择程序」指定 blender.exe 或用户版本目录。";
         if (message.contains("KiCad was not detected"))
@@ -251,6 +261,29 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     cardsLayout->setSpacing(6);
     for (const auto& application : {"SolidWorks", "KiCad", "Blender"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
+    auto* bridgeRow = new QHBoxLayout;
+    auto* bridgeLabel = new QLabel("LCEDA Pro 扩展桥接");
+    auto* bridgeToggle = new AnimatedCheckBox;
+    bridgeToggle->setAccessibleName("LCEDA Pro 扩展桥接");
+    bridgeToggle->setChecked(QSettings().value("integrations/lceda/bridgeEnabled", false).toBool());
+    bridgeToggle->setToolTip("为 LCEDA Pro 扩展开启本机 WebSocket 轴数据连接。");
+    bridgeRow->addWidget(bridgeLabel);
+    bridgeRow->addStretch();
+    bridgeRow->addWidget(bridgeToggle);
+    layout->addLayout(bridgeRow);
+    QObject::connect(bridgeToggle, &QCheckBox::toggled, page, [page](bool enabled) {
+        QSettings().setValue("integrations/lceda/bridgeEnabled", enabled);
+        for (auto* window : qApp->topLevelWidgets()) {
+            if (window->inherits("MainWindow")) {
+                QMetaObject::invokeMethod(window, "setLcedaBridgeEnabled",
+                                          Q_ARG(bool, enabled));
+                break;
+            }
+        }
+    });
+    auto* lcedaHelp = new QLabel("开启后将启动本机 WebSocket 桥接。扩展需在 LCEDA Pro 中导入并允许外部交互。");
+    lcedaHelp->setWordWrap(true);
+    layout->addWidget(lcedaHelp);
     layout->addWidget(cards);
     return page;
 }

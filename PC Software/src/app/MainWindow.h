@@ -35,6 +35,8 @@ class ShortcutRecorder;
 class QButtonGroup;
 class QVariantAnimation;
 class QPropertyAnimation;
+class QTcpServer;
+class QTcpSocket;
 class QSystemTrayIcon;
 
 class MainWindow : public QMainWindow
@@ -46,6 +48,7 @@ public:
     ~MainWindow() override;
     void enableTray();
     void restoreWindow();
+    Q_INVOKABLE void setLcedaBridgeEnabled(bool enabled);
 
     // 供无头截图 / 自动化使用
     Q_INVOKABLE void switchToPage(int index) { goTo(index); }
@@ -57,6 +60,8 @@ private:
 
     void closeEvent(QCloseEvent* event) override;
     QSystemTrayIcon* m_tray = nullptr;
+    QTcpServer* m_lcedaBridge = nullptr;
+    QList<QTcpSocket*> m_lcedaClients;
     bool eventFilter(QObject* watched,QEvent* event) override;
     QWidget* m_blankTarget=nullptr;
     QPoint m_blankPress;

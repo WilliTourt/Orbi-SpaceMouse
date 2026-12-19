@@ -55,6 +55,17 @@ try {
     $blenderDestination = New-Item -ItemType Directory -Force -Path (Join-Path $stage.FullName 'plugins\blender')
     Copy-Item -LiteralPath $blenderZip -Destination $blenderDestination.FullName -Force
     Copy-Item -LiteralPath (Join-Path $blenderSource 'README.md') -Destination $blenderDestination.FullName -Force
+    $lcedaSource = Join-Path $PSScriptRoot '..\src\plugins\lceda'
+    $lcedaDestination = New-Item -ItemType Directory -Force -Path (Join-Path $stage.FullName 'plugins\lceda')
+    Copy-Item -LiteralPath (Join-Path $lcedaSource 'extension.json'),(Join-Path $lcedaSource 'main.js'),(Join-Path $lcedaSource 'README.md') -Destination $lcedaDestination.FullName -Force
+    $lcedaDist = New-Item -ItemType Directory -Force -Path (Join-Path $lcedaDestination.FullName 'dist')
+    Copy-Item -LiteralPath (Join-Path $lcedaSource 'main.js') -Destination (Join-Path $lcedaDist.FullName 'index.js') -Force
+    $lcedaZip = Join-Path $build 'Orbi-LCEDA-Pro.eext'
+    $lcedaArchive = Join-Path $build 'Orbi-LCEDA-Pro.zip'
+    if (Test-Path $lcedaZip) { Remove-Item -LiteralPath $lcedaZip -Force }
+    if (Test-Path $lcedaArchive) { Remove-Item -LiteralPath $lcedaArchive -Force }
+    Copy-Item -LiteralPath (Join-Path $lcedaSource 'Orbi-LCEDA-Pro.eext') -Destination $lcedaZip -Force
+    Copy-Item -LiteralPath $lcedaZip -Destination $lcedaDestination.FullName -Force
     & $deploy --release --no-translations --no-compiler-runtime (Join-Path $stage.FullName 'OrbiStudio.exe')
     if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
     if (!(Test-Path (Join-Path $stage.FullName 'vcruntime140.dll'))) {

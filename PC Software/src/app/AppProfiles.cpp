@@ -80,6 +80,26 @@ const char* kBambu = R"json({
   ]
 })json";
 
+const char* kLceda = R"json({
+  "schema": 1,
+  "id": "lceda-pro-3d",
+  "name": "LCEDA Pro 3D 预览",
+  "exe": ["lceda-pro.exe", "lceda.exe", "easyeda.exe"],
+  "titleContains": ["3D", "PCB"],
+  "dragSpeed": 800,
+  "wheelSteps": 6,
+  "recycleRadius": 260,
+  "feel": { "deadzone": 0.03, "curve": 1.15, "smooth": 0.20 },
+  "axes": [
+    { "kind": "drag",  "button": "left",   "dir": "x", "gain": 1.0 },
+    { "kind": "drag",  "button": "left",   "dir": "y", "gain": 1.0 },
+    { "kind": "wheel", "gain": 1.0 },
+    { "kind": "drag",  "button": "middle", "dir": "y", "gain": 1.0 },
+    { "kind": "drag",  "button": "middle", "dir": "x", "gain": -1.0 },
+    { "kind": "none" }
+  ]
+})json";
+
 const char* kPhotoshop = R"json({
   "schema": 1,
   "id": "photoshop",
@@ -122,6 +142,7 @@ const BuiltinFile kBuiltins[] = {
     { "kicad-3d.json", kKicad3D },
     { "kicad-2d.json", kKicad2D },
     { "bambu-studio.json", kBambu },
+    { "lceda-pro-3d.json", kLceda },
     { "photoshop.json", kPhotoshop },
     { "premiere.json", kPremiere },
 };

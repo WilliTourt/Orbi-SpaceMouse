@@ -16,6 +16,13 @@
 #include <QCloseEvent>
 #include <QMenu>
 #include <QSystemTrayIcon>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QCryptographicHash>
+#include <QSettings>
 #include "ConfigComboBox.h"
 #include "ConfigSpinBox.h"
 #include "SegmentedChoice.h"
@@ -113,6 +120,79 @@ public:
 namespace {
 constexpr int sidebarWidth = 190;
 constexpr int inspectorWidth = 451;
+
+QByteArray webSocketFrame(quint8 opcode, const QByteArray& payload)
+{
+    QByteArray frame;
+    frame.reserve(payload.size() + 10);
+    frame.append(char(0x80 | opcode));
+    if (payload.size() <= 125) {
+        frame.append(char(payload.size()));
+    } else if (payload.size() <= 0xffff) {
+        frame.append(char(126));
+        const quint16 length = qToBigEndian(quint16(payload.size()));
+        frame.append(reinterpret_cast<const char*>(&length), sizeof(length));
+    } else {
+        frame.append(char(127));
+        const quint64 length = qToBigEndian(quint64(payload.size()));
+        frame.append(reinterpret_cast<const char*>(&length), sizeof(length));
+    }
+    frame += payload;
+    return frame;
+}
+
+bool processWebSocketControlFrames(QTcpSocket* socket, QByteArray& buffer)
+{
+    while (buffer.size() >= 2) {
+        const auto* bytes = reinterpret_cast<const uchar*>(buffer.constData());
+        const quint8 first = bytes[0];
+        const quint8 second = bytes[1];
+        const quint8 opcode = first & 0x0f;
+        const bool masked = (second & 0x80) != 0;
+        quint64 payloadLength = second & 0x7f;
+        qsizetype headerLength = 2;
+
+        if ((first & 0x70) != 0)
+            return false;
+        if (payloadLength == 126) {
+            if (buffer.size() < 4)
+                return true;
+            payloadLength = qFromBigEndian<quint16>(bytes + 2);
+            headerLength = 4;
+        } else if (payloadLength == 127) {
+            if (buffer.size() < 10)
+                return true;
+            payloadLength = qFromBigEndian<quint64>(bytes + 2);
+            headerLength = 10;
+        }
+
+        if (payloadLength > 1024 * 1024)
+            return false;
+        const qsizetype maskLength = masked ? 4 : 0;
+        const quint64 frameLength = quint64(headerLength + maskLength) + payloadLength;
+        if (quint64(buffer.size()) < frameLength)
+            return true;
+
+        QByteArray payload = buffer.mid(headerLength + maskLength, qsizetype(payloadLength));
+        if (masked) {
+            const auto* mask = bytes + headerLength;
+            for (qsizetype i = 0; i < payload.size(); ++i)
+                payload[i] = char(quint8(payload[i]) ^ mask[i % 4]);
+        }
+        buffer.remove(0, qsizetype(frameLength));
+
+        if (opcode == 0x9) {
+            socket->write(webSocketFrame(0xA, payload));
+        } else if (opcode == 0x8) {
+            socket->write(webSocketFrame(0x8, payload));
+            socket->disconnectFromHost();
+            return true;
+        } else if (opcode >= 0x8 && payloadLength > 125) {
+            return false;
+        }
+    }
+    return true;
+}
 
 enum ThemeMode { LightTheme, DarkTheme, SystemTheme };
 
@@ -630,6 +710,93 @@ MainWindow::MainWindow(QWidget* parent)
 
     // ---- 设备与刷新 ----
     m_shared.open();          // 给插件读的共享内存
+    m_lcedaBridge = new QTcpServer(this);
+    connect(m_lcedaBridge, &QTcpServer::newConnection, this, [this] {
+        while (auto* socket = m_lcedaBridge->nextPendingConnection()) {
+            connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                const auto incoming = socket->readAll();
+                if (socket->property("orbiUpgraded").toBool()) {
+                    auto frames = socket->property("orbiFrames").toByteArray();
+                    frames += incoming;
+                    if (!processWebSocketControlFrames(socket, frames)) {
+                        socket->disconnectFromHost();
+                        return;
+                    }
+                    socket->setProperty("orbiFrames", frames);
+                    return;
+                }
+
+                auto request = socket->property("orbiHandshake").toByteArray();
+                request += incoming;
+                const int headerEnd = request.indexOf("\r\n\r\n");
+                if (headerEnd < 0) {
+                    socket->setProperty("orbiHandshake", request);
+                    return;
+                }
+
+                const auto headers = request.left(headerEnd + 2);
+                const int keyStart = headers.toLower().indexOf("sec-websocket-key:");
+                if (!headers.startsWith("GET /eda ") || keyStart < 0) {
+                    socket->disconnectFromHost();
+                    return;
+                }
+                const int start = keyStart + int(sizeof("Sec-WebSocket-Key:")) - 1;
+                const int end = headers.indexOf("\r\n", start);
+                const auto key = headers.mid(start, end - start).trimmed();
+                const auto accept = QCryptographicHash::hash(
+                    key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+                    QCryptographicHash::Sha1).toBase64();
+                QByteArray response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ";
+                response += accept;
+                response += "\r\n\r\n";
+                socket->write(response);
+                socket->setProperty("orbiHandshake", {});
+                socket->setProperty("orbiUpgraded", true);
+                auto frames = request.mid(headerEnd + 4);
+                if (!m_lcedaClients.contains(socket)) {
+                    m_lcedaClients.append(socket);
+                    QJsonObject state;
+                    state["type"] = "orbi-state";
+                    state["connected"] = m_connected;
+                    state["outputOn"] = true;
+                    QJsonArray axes;
+                    for (float value : m_axisOut)
+                        axes.append(value);
+                    state["axis"] = axes;
+                    const QByteArray payload = QJsonDocument(state).toJson(QJsonDocument::Compact);
+                    socket->write(webSocketFrame(0x1, payload));
+                }
+                if (!processWebSocketControlFrames(socket, frames)) {
+                    socket->disconnectFromHost();
+                    return;
+                }
+                socket->setProperty("orbiFrames", frames);
+            });
+            connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
+                m_lcedaClients.removeAll(socket);
+                socket->deleteLater();
+            });
+        }
+    });
+    if (QSettings().value("integrations/lceda/bridgeEnabled", false).toBool())
+        m_lcedaBridge->listen(QHostAddress::LocalHost, 29470);
+    auto* lcedaPushTimer = new QTimer(this);
+    connect(lcedaPushTimer, &QTimer::timeout, this, [this] {
+        if (m_lcedaClients.isEmpty())
+            return;
+        QJsonObject state;
+        state["connected"] = m_connected;
+        state["outputOn"] = true;
+        QJsonArray axes;
+        for (float value : m_axisOut)
+            axes.append(value);
+        state["axis"] = axes;
+        const QByteArray payload = QJsonDocument(state).toJson(QJsonDocument::Compact);
+        const auto frame = webSocketFrame(0x1, payload);
+        for (auto* client : std::as_const(m_lcedaClients))
+            client->write(frame);
+    });
+    lcedaPushTimer->start(16);
     auto* discovery = new QTimer(this);
     connect(discovery, &QTimer::timeout, this, [this] {
         if (!m_dev.isOpen()) connectDevice();
@@ -646,6 +813,23 @@ MainWindow::MainWindow(QWidget* parent)
     // 表现出来就是「不跟手」。精确定时器能把这个抖动压下去。
     timer->setTimerType(Qt::PreciseTimer);
     timer->start(12);   // ~83Hz：够新，也不至于把界面线程压满
+}
+
+void MainWindow::setLcedaBridgeEnabled(bool enabled)
+{
+    QSettings().setValue("integrations/lceda/bridgeEnabled", enabled);
+    if (!m_lcedaBridge)
+        return;
+    if (enabled) {
+        if (!m_lcedaBridge->isListening()
+            && !m_lcedaBridge->listen(QHostAddress::LocalHost, 29470))
+            qWarning() << "LCEDA WebSocket bridge could not listen:" << m_lcedaBridge->errorString();
+        return;
+    }
+    m_lcedaBridge->close();
+    const auto clients = m_lcedaClients;
+    for (auto* client : clients)
+        client->disconnectFromHost();
 }
 
 MainWindow::~MainWindow()
@@ -860,7 +1044,12 @@ void MainWindow::onTick()
         if (app.valid && app.exeName != "orbistudio.exe") {
             const QString exe   = QString::fromStdString(app.exeName);
             const QString title = QString::fromStdString(app.title);
-            const AppProfile* matched = app.valid ? m_apps.match(exe, title) : nullptr;
+            QString matchExe = exe;
+            if (exe == QStringLiteral("msedgewebview2.exe") &&
+                (title.contains(QStringLiteral("LCEDA"), Qt::CaseInsensitive) ||
+                 title.contains(QStringLiteral("嘉立创EDA"), Qt::CaseInsensitive)))
+                matchExe = QStringLiteral("lceda-pro.exe");
+            const AppProfile* matched = app.valid ? m_apps.match(matchExe, title) : nullptr;
 
             const QString key = exe + QLatin1Char('|') + title;
             if (key != m_lastForeground) {

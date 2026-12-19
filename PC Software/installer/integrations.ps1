@@ -98,6 +98,7 @@ function Detect-Exe([string]$Name) {
         'KiCad' { @('KiCad\*\bin\kicad.exe', 'KiCad\bin\kicad.exe') }
         'SolidWorks' { @('SOLIDWORKS Corp\SOLIDWORKS*\SLDWORKS.exe', 'SOLIDWORKS*\SLDWORKS.exe') }
         'Blender' { @('Blender Foundation\Blender*\blender.exe', 'Blender*\blender.exe') }
+        'LCEDA Pro' { @('LCEDA*\lceda-pro.exe', 'LCEDA*\lceda.exe', 'EasyEDA*\lceda-pro.exe') }
     }
     foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
         foreach ($prefix in @('', 'Program Files', 'Program Files (x86)')) {
@@ -112,12 +113,12 @@ function Detect-Exe([string]$Name) {
 }
 
 try {
-    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender')) { throw 'Application must be SolidWorks, KiCad or Blender.' }
+    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro')) { throw 'Application must be SolidWorks, KiCad, Blender or LCEDA Pro.' }
     if ($Action -notin @('Status', 'Install', 'Remove')) { throw 'Action must be Status, Install or Remove.' }
     $PayloadDir = [IO.Path]::GetFullPath($PayloadDir)
     $lm = Open-Base 'LocalMachine'
     $cu = Open-Base 'CurrentUser'
-    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } }
+    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } }
     $userVersion = ''
     if ($Application -eq 'Blender' -and $Target -and (Test-Path -LiteralPath $Target -PathType Container)) {
         $full = [IO.Path]::GetFullPath($Target).TrimEnd('\')
@@ -319,6 +320,10 @@ try {
             }
             $result.installed = [bool](Is-Addon $addon)
             $result.message = if ($Action -eq 'Remove') { 'Orbi addon removed and any prior addon restored. Restart Blender.' } elseif ($result.installed) { 'Orbi addon files are present. Restart Blender and enable Orbi 3D Mouse in Preferences > Add-ons. Enablement cannot be verified by this helper.' } else { 'Orbi addon files are absent from the selected Blender user version.' }
+        }
+        'LCEDA Pro' {
+            $result.installed = $true
+            $result.message = if ($result.detected) { 'LCEDA Pro extension is available in the Orbi installation. Import it from Extension Manager.' } else { 'LCEDA Pro was not detected. The extension can still be imported manually.' }
         }
     }
     $code = 0
