@@ -2,6 +2,14 @@
 
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QCoreApplication>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#include <QTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -16,6 +24,70 @@
 namespace {
 
 const QString repository = QStringLiteral("WilliTourt/Orbi-SpaceMouse");
+
+void downloadAndInstall(QPushButton* button, const QUrl& url, const QString& version)
+{
+    const auto directory = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    QDir().mkpath(directory);
+    QTemporaryFile staging(QDir(directory).filePath("OrbiStudio-update-XXXXXX.exe"));
+    staging.setAutoRemove(false);
+    if (!staging.open()) {
+        StudioDialog::warning(button, "检查更新", "无法创建安装包下载文件。");
+        return;
+    }
+    const auto installerPath = staging.fileName();
+    staging.close();
+
+    button->setEnabled(false);
+    button->setText("正在下载…");
+    auto* network = new QNetworkAccessManager(button);
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", "OrbiStudio");
+    request.setTransferTimeout(120000);
+    auto* reply = network->get(request);
+    QObject::connect(reply, &QNetworkReply::downloadProgress, button,
+        [button](qint64 received, qint64 total) {
+            if (total > 0)
+                button->setText(QString("正在下载 %1%").arg(received * 100 / total));
+        });
+    QObject::connect(reply, &QNetworkReply::finished, button,
+        [button, reply, network, installerPath, version] {
+            const auto data = reply->readAll();
+            const auto error = reply->error();
+            reply->deleteLater();
+            network->deleteLater();
+            button->setEnabled(true);
+            button->setText("检查更新");
+
+            QFile installer(installerPath);
+            if (error != QNetworkReply::NoError || data.size() < 1024 * 1024 ||
+                !installer.open(QIODevice::WriteOnly) || installer.write(data) != data.size()) {
+                installer.remove();
+                StudioDialog::warning(button, "检查更新",
+                    "安装包下载失败，当前版本保持不变。请检查网络后重试。");
+                return;
+            }
+            installer.close();
+
+            if (StudioDialog::question(button, "安装更新",
+                    QStringLiteral("Orbi Studio v%1 已下载完成。现在关闭程序并安装更新吗？")
+                        .arg(version),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) {
+                QFile::remove(installerPath);
+                return;
+            }
+
+            const QStringList arguments{
+                "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"
+            };
+            if (!QProcess::startDetached(installerPath, arguments)) {
+                QFile::remove(installerPath);
+                StudioDialog::warning(button, "检查更新", "无法启动更新安装程序。");
+                return;
+            }
+            QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+        });
+}
 
 void showRelease(QPushButton* button, const QJsonObject& release)
 {
@@ -45,9 +117,10 @@ void showRelease(QPushButton* button, const QJsonObject& release)
             continue;
 
         const auto choice = StudioDialog::question(button, "检查更新",
-            QStringLiteral("发现 Orbi Studio v%1。是否在浏览器中下载 Windows 安装包？").arg(version));
-        if (choice == QMessageBox::Yes && !QDesktopServices::openUrl(download))
-            StudioDialog::warning(button, "检查更新", "无法打开浏览器。");
+            QStringLiteral("发现 Orbi Studio v%1。现在下载并安装更新吗？").arg(version),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (choice == QMessageBox::Yes)
+            downloadAndInstall(button, download, version);
         return;
     }
     StudioDialog::information(button, "检查更新",
