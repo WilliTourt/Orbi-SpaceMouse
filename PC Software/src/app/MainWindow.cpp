@@ -698,7 +698,8 @@ MainWindow::MainWindow(QWidget* parent)
         for(int key=0;key<2;++key){
             const auto path=buttonPath(profile,key);
             m_shortcuts[profile][key]=QKeySequence::fromString(QSettings().value(path+"/shortcut").toString());
-            m_assign[profile][key]=qBound(0,QSettings().value(path,key+1).toInt(),7);
+            const int defaultAction = profile == bambuProfile ? 0 : key + 1;
+            m_assign[profile][key]=qBound(0,QSettings().value(path,defaultAction).toInt(),7);
         }
     }
     m_lcedaAxis.setSettings(m_settings[lcedaProfile]);
@@ -1039,6 +1040,10 @@ void MainWindow::onTick()
         m_lastForegroundWindow = foreground;
         m_lastAppCheck = nowMs;
         const auto app = m_watcher.query();
+        const bool bambuInForeground = app.valid && app.exeName == "bambu-studio.exe";
+        if (m_bambuInForeground && !bambuInForeground)
+            m_mapping.releaseAll();
+        m_bambuInForeground = bambuInForeground;
         if (app.valid && app.exeName != "orbistudio.exe") {
             const QString exe   = QString::fromStdString(app.exeName);
             const QString title = QString::fromStdString(app.title);
@@ -1065,7 +1070,7 @@ void MainWindow::onTick()
                              : exe == QStringLiteral("blender.exe") ? 2
                              : exe == QStringLiteral("pcbnew.exe") || exe == QStringLiteral("kicad.exe") ||
                                exe == QStringLiteral("eeschema.exe") ? 3
-                             : exe == QStringLiteral("bambu-studio.exe") ? 4
+                             : exe == QStringLiteral("bambu-studio.exe") ? bambuProfile
                              : isLceda ? lcedaProfile
                              : 0;
             if (active != m_activeProfile || (!matched && !m_currentApp.isEmpty())) {
@@ -1128,8 +1133,10 @@ void MainWindow::onTick()
             m_live->setValue(qRound(100.f * preview[m_editAxis]));
         }
 
-        // 输出到系统（开关关着时内部直接返回）
-        m_mapping.processAxes(m_axisOut, dt);
+        const bool bambuNavigation = m_activeProfile == bambuProfile &&
+            m_currentApp == "bambu-studio";
+        if (m_activeProfile != bambuProfile || m_bambuInForeground)
+            m_mapping.processAxes(m_axisOut, dt, bambuNavigation);
         if (m_usbDeviceId.isEmpty()) {
             m_mapping.processButtons(f.buttons);
         } else {
@@ -1357,7 +1364,9 @@ QWidget* MainWindow::buildTopBar()
         button->setObjectName("ProfileTab");
         button->setCheckable(true);
         button->setAccessibleName(names[i]);
-        button->setToolTip(names[i]);
+        button->setToolTip(i == bambuProfile
+            ? QStringLiteral("在视图空白处按住左键并倾斜摇杆以旋转，按住中键并推杆以平移。松开中键后用 Z 轴缩放。")
+            : names[i]);
         if(i)button->setIcon(QIcon(":/art/"+icons[i]+".png"));
         else button->setText("通用");
         button->setIconSize(QSize(23,23));
@@ -1912,6 +1921,8 @@ void MainWindow::refreshFeelControls(){
 }
 
 void MainWindow::activateProfile(int profile){
+    if (profile != m_activeProfile)
+        m_mapping.releaseAll();
     m_activeProfile=profile;
     m_axis.setSettings(m_settings[profile]);
     m_axis.reset();
@@ -1941,6 +1952,16 @@ void MainWindow::applyAppProfile(const AppProfile& app){
 
     for(int index=0;index<oc::OrbiFrame::kAxisCount;++index)
         m_profile.axis[index]=app.profile.axis[index];
+
+    if (m_activeProfile == bambuProfile && app.id == "bambu-studio") {
+        for (int index = 0; index < oc::OrbiFrame::kAxisCount; ++index) {
+            auto& axis = m_profile.axis[index];
+            if (axis.kind == oc::AxisOutput::Drag)
+                axis.holdButton = index < oc::OrbiFrame::Rx ? oc::BtnMiddle : oc::BtnLeft;
+        }
+        for (const int index : {oc::OrbiFrame::Y, oc::OrbiFrame::Z, oc::OrbiFrame::Ry, oc::OrbiFrame::Rz})
+            m_profile.axis[index].gain *= -1.0f;
+    }
 
     auto feel = m_settings[m_activeProfile];
     if (app.ownFeel) {

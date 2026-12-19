@@ -84,6 +84,8 @@ private:
     QVariantAnimation* m_inspectorSlide = nullptr;
     QPropertyAnimation* m_viewControlsFade = nullptr;
     QButtonGroup* m_actions = nullptr;
+    static constexpr int bambuProfile = 4;
+    bool m_bambuInForeground = false;
     static constexpr int lcedaProfile = 5;
     static constexpr int profileCount = lcedaProfile + 1;
     int m_assign[profileCount][2] = {};

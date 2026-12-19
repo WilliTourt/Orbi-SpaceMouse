@@ -26,7 +26,8 @@ public:
     bool enabled() const { return m_enabled; }
 
     // 轴映射。dt 为距上一帧的秒数。
-    void processAxes(const float axis[OrbiFrame::kAxisCount], double dt);
+    void processAxes(const float axis[OrbiFrame::kAxisCount], double dt,
+                     bool applicationNavigation = false);
 
     // 按键。bits 是 8 位按键位图。
     void processButtons(uint8_t bits);

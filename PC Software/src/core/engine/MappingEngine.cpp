@@ -61,6 +61,7 @@ void MappingEngine::releaseAll()
             endDrag(s);
         s.used   = false;
         s.driven = false;
+        s.driveFrames = 0;
         s.accX = s.accY = 0.0f;
     }
 
@@ -86,7 +87,8 @@ MappingEngine::DragSession* MappingEngine::sessionFor(const AxisMap& map)
     const uint8_t button = passive ? 0xFF : map.button;
 
     for (auto& s : m_drag) {
-        if ((s.down || s.used) && s.button == button && s.modifiers == map.modifiers
+        if ((s.down || s.used) && s.button == button && s.holdButton == map.holdButton &&
+            s.modifiers == map.modifiers
             && s.holdKey == map.holdKey)
             return &s;
     }
@@ -110,10 +112,8 @@ void MappingEngine::beginDrag(DragSession& s)
     if (s.passive) {
         // 用户自己按着键：我们只记锚点，不代按、不挪光标
         int x = 0, y = 0;
-        if (!InputSimulator::cursorPos(x, y)) {
-            x = 0;
-            y = 0;
-        }
+        if (!InputSimulator::cursorPos(x, y))
+            return;
         s.anchorX = x;
         s.anchorY = y;
         s.travelX = 0;
@@ -196,7 +196,8 @@ void MappingEngine::endDrag(DragSession& s)
 
 // ------------------------------------------------------------------ 轴
 
-void MappingEngine::processAxes(const float axis[OrbiFrame::kAxisCount], double dt)
+void MappingEngine::processAxes(const float axis[OrbiFrame::kAxisCount], double dt,
+                                bool applicationNavigation)
 {
     if (!m_profile)
         return;
@@ -214,7 +215,7 @@ void MappingEngine::processAxes(const float axis[OrbiFrame::kAxisCount], double 
     m_wheelMods  = ModNone;
     m_hWheelMods = ModNone;
 
-    if (!m_enabled)
+    if (!m_enabled && !applicationNavigation)
         return;
 
     for (int index = 0; index < OrbiFrame::kAxisCount; ++index) {
@@ -250,14 +251,19 @@ void MappingEngine::processAxes(const float axis[OrbiFrame::kAxisCount], double 
                 if (!session)
                     break;
 
-                // 已经按着的时候阈值低一点，避免手抖就松手；没按的时候阈值高一点，
-                // 免得噪声尖峰触发一次「意外点击」
+                // A physical mouse button already gates passive motion.
+                // Only synthetic button presses need the extra deadzone.
                 const float threshold = session->down ? kDragKeepThreshold : kDragStartThreshold;
-                if (std::fabs(value) < threshold)
+                if (!session->passive && std::fabs(value) < threshold)
                     break;
 
+                if (session->passive && !session->down) {
+                    beginDrag(*session);
+                    if (!session->down)
+                        break;
+                }
+
                 session->driven = true;
-                ++session->driveFrames;
                 const float move = value * m_dragSpeed * float(dt);
                 if (map.vertical)
                     session->accY += move;
@@ -350,6 +356,10 @@ void MappingEngine::processAxes(const float axis[OrbiFrame::kAxisCount], double 
 
     // ---- 拖拽会话 ----
     for (auto& s : m_drag) {
+        if (s.passive && s.down && !InputSimulator::isButtonDown(MouseBtn(s.holdButton))) {
+            endDrag(s);
+            continue;
+        }
         if (!s.down) {
             if (s.driven)
                 ++s.driveFrames;

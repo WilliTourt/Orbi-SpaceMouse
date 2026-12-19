@@ -35,7 +35,8 @@ public:
         heading->setSpacing(8);
         m_icon = new QLabel;
         const QString iconName = application == "SolidWorks" ? "solidworks"
-            : application == "KiCad" ? "kicad" : application == "Blender" ? "blender" : "lceda";
+            : application == "KiCad" ? "kicad" : application == "Blender" ? "blender"
+            : application == "Bambu Studio" ? "bambu-studio" : "lceda";
         m_icon->setPixmap(QIcon(":/art/" + iconName + ".png").pixmap(22, 22));
         m_icon->setFixedSize(24, 24);
         m_title = new QLabel(application);
@@ -49,6 +50,16 @@ public:
         heading->addStretch();
         heading->addWidget(m_status);
         layout->addLayout(heading);
+        if (application == "Bambu Studio") {
+            m_status->setText("模拟方案（暂无法集成，没有接口）");
+            auto* hint = new QLabel(
+                "旋转：在3D视图空白处按住左键，倾斜摇杆 Rx、Ry。\n"
+                "平移：按住中键，推动摇杆 X、Y。\n"
+                "缩放：推拉摇杆 Z。");
+            hint->setWordWrap(true);
+            layout->addWidget(hint);
+            return;
+        }
         if (application == "LCEDA Pro") {
             auto* bridgeToggle = new AnimatedCheckBox;
             bridgeToggle->setAccessibleName("LCEDA Pro 扩展桥接");
@@ -111,11 +122,7 @@ public:
             QSettings().setValue(settingsKey(), path);
             run("Status");
         });
-        if (application == "Blender") {
-            auto* hint = new QLabel("安装后请在 Blender 偏好设置的插件列表中启用 Orbi 3D Mouse。");
-            hint->setWordWrap(true);
-            layout->addWidget(hint);
-        }
+
         QTimer::singleShot(0, this, [this] { run("Status"); });
     }
 
@@ -228,13 +235,13 @@ private:
         if (message.contains("current-user startup") || message.contains("registration, payload DLL"))
             return "Orbi 注册信息、插件文件或当前用户的启动加载设置缺失或与此版本不匹配。";
         if (message.contains("Orbi add-in is registered"))
-            return "Orbi 插件已完成 64 位注册，并已为当前用户启用启动加载。请重启 SolidWorks。";
+            return "Orbi 插件已完成 64 位注册，并已为当前用户启用启动加载。";
         if (message.contains("Orbi NavLib is present and the required"))
-            return "Orbi NavLib 已安装，KiCad 所需的驱动版本信息也已就绪。请重启 KiCad。";
+            return "Orbi NavLib 已安装，KiCad 所需的驱动版本信息也已就绪。";
         if (message.contains("Orbi NavLib is absent"))
             return "未找到 Orbi 导航组件，或无法确认该文件属于 Orbi。";
         if (message.contains("Orbi addon files are present"))
-            return "Orbi 插件文件已安装。请重启 Blender，并在偏好设置的插件列表中启用 Orbi 3D Mouse。";
+            return "Orbi 插件文件已安装。请在 blender 偏好设置的插件列表中启用 Orbi 3D Mouse。";
         if (message.contains("Orbi addon files are absent"))
             return "所选 Blender 用户版本中尚未安装 Orbi 插件文件。";
         if (message.contains("LCEDA Pro extension"))
@@ -283,7 +290,7 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"SolidWorks", "KiCad", "Blender", "LCEDA Pro"})
+    for (const auto& application : {"SolidWorks", "KiCad", "Blender", "LCEDA Pro", "Bambu Studio"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
     layout->addWidget(cards);
     return page;
