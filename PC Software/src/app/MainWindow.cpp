@@ -510,7 +510,7 @@ const QStringList& actionNames() {
     return names;
 }
 const QStringList& profileNames() {
-    static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio"};
+    static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio","LCEDA Pro"};
     return names;
 }
 oc::KeyStroke shortcutStroke(QKeyCombination chord){
@@ -701,6 +701,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_assign[profile][key]=qBound(0,QSettings().value(path,key+1).toInt(),7);
         }
     }
+    m_lcedaAxis.setSettings(m_settings[lcedaProfile]);
     activateProfile(0);
     goTo(0);
     qApp->installEventFilter(this);
@@ -755,16 +756,7 @@ MainWindow::MainWindow(QWidget* parent)
                 auto frames = request.mid(headerEnd + 4);
                 if (!m_lcedaClients.contains(socket)) {
                     m_lcedaClients.append(socket);
-                    QJsonObject state;
-                    state["type"] = "orbi-state";
-                    state["connected"] = m_connected;
-                    state["outputOn"] = true;
-                    QJsonArray axes;
-                    for (float value : m_axisOut)
-                        axes.append(value);
-                    state["axis"] = axes;
-                    const QByteArray payload = QJsonDocument(state).toJson(QJsonDocument::Compact);
-                    socket->write(webSocketFrame(0x1, payload));
+                    socket->write(lcedaStateFrame());
                 }
                 if (!processWebSocketControlFrames(socket, frames)) {
                     socket->disconnectFromHost();
@@ -784,15 +776,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(lcedaPushTimer, &QTimer::timeout, this, [this] {
         if (m_lcedaClients.isEmpty())
             return;
-        QJsonObject state;
-        state["connected"] = m_connected;
-        state["outputOn"] = true;
-        QJsonArray axes;
-        for (float value : m_axisOut)
-            axes.append(value);
-        state["axis"] = axes;
-        const QByteArray payload = QJsonDocument(state).toJson(QJsonDocument::Compact);
-        const auto frame = webSocketFrame(0x1, payload);
+        const auto frame = lcedaStateFrame();
         for (auto* client : std::as_const(m_lcedaClients))
             client->write(frame);
     });
@@ -815,9 +799,21 @@ MainWindow::MainWindow(QWidget* parent)
     timer->start(12);   // ~83Hz：够新，也不至于把界面线程压满
 }
 
+QByteArray MainWindow::lcedaStateFrame() const
+{
+    QJsonArray axes;
+    for (float value : m_lcedaAxisOut)
+        axes.append(m_connected ? value : 0.0f);
+    const QJsonObject state{
+        {"type", "orbi-state"}, {"connected", m_connected}, {"outputOn", true}, {"axis", axes}
+    };
+    return webSocketFrame(0x1, QJsonDocument(state).toJson(QJsonDocument::Compact));
+}
+
 void MainWindow::setLcedaBridgeEnabled(bool enabled)
 {
     QSettings().setValue("integrations/lceda/bridgeEnabled", enabled);
+    m_lastAppCheck = 0;
     if (!m_lcedaBridge)
         return;
     if (enabled) {
@@ -933,6 +929,8 @@ void MainWindow::connectDevice()
                 m_batteryIcon->setCharge(-1, false);
                 m_axis.reset();
                 m_axisPreview.reset();
+                m_lcedaAxis.reset();
+                std::fill(std::begin(m_lcedaAxisOut), std::end(m_lcedaAxisOut), 0.0f);
                 m_live->setValue(0);
                 m_mapping.processButtons(0);
                 if (m_gl) m_gl->setJoystickPose({});
@@ -1049,7 +1047,11 @@ void MainWindow::onTick()
                 (title.contains(QStringLiteral("LCEDA"), Qt::CaseInsensitive) ||
                  title.contains(QStringLiteral("嘉立创EDA"), Qt::CaseInsensitive)))
                 matchExe = QStringLiteral("lceda-pro.exe");
-            const AppProfile* matched = app.valid ? m_apps.match(matchExe, title) : nullptr;
+            const bool isLceda = matchExe == "lceda-pro.exe" || matchExe == "lceda.exe" ||
+                                 matchExe == "easyeda.exe";
+            // The extension drives the view while the bridge is listening.
+            const AppProfile* matched = isLceda && m_lcedaBridge->isListening()
+                ? nullptr : m_apps.match(matchExe, title);
 
             const QString key = exe + QLatin1Char('|') + title;
             if (key != m_lastForeground) {
@@ -1064,6 +1066,7 @@ void MainWindow::onTick()
                              : exe == QStringLiteral("pcbnew.exe") || exe == QStringLiteral("kicad.exe") ||
                                exe == QStringLiteral("eeschema.exe") ? 3
                              : exe == QStringLiteral("bambu-studio.exe") ? 4
+                             : isLceda ? lcedaProfile
                              : 0;
             if (active != m_activeProfile || (!matched && !m_currentApp.isEmpty())) {
                 m_currentApp.clear();
@@ -1090,6 +1093,7 @@ void MainWindow::onTick()
 
     if (has) {
         m_axis.process(f, m_axisOut);
+        m_lcedaAxis.process(f, m_lcedaAxisOut);
 
         // 设备停止上报时立刻当回中处理，否则按住的鼠标键和 J/K/L 会卡住
         {
@@ -1098,6 +1102,8 @@ void MainWindow::onTick()
                 uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
             if (f.timestampUs && nowUs > f.timestampUs && (nowUs - f.timestampUs) > 250000ull) {
                 std::fill(std::begin(m_axisOut), std::end(m_axisOut), 0.0f);
+                std::fill(std::begin(m_lcedaAxisOut), std::end(m_lcedaAxisOut), 0.0f);
+                m_lcedaAxis.reset();
                 m_mapping.releaseAll();
             }
         }
@@ -1345,7 +1351,7 @@ QWidget* MainWindow::buildTopBar()
     });
     auto* group=new QButtonGroup(this);
     const auto& names = profileNames();
-    const QStringList icons={"","solidworks","blender","kicad","bambu-studio"};
+    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda"};
     for(int i=0;i<names.size();++i){
         auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
@@ -1867,13 +1873,23 @@ void MainWindow::saveFeel(){
         StudioDialog::warning(this,"配置","无法保存轴设置，已恢复上次保存的值。");
         return;
     }
-    m_settings[m_editProfile]=settings;
+    updateAxisSettings(m_editProfile, settings);
     m_axisPreview.setSettings(settings);
     m_axisPreview.reset();
     m_outputLimit->setEnabled(settings.extendedOutput[m_editAxis]);
     const int limit = settings.extendedOutput[m_editAxis] ? settings.outputPercent[m_editAxis] : 100;
     m_live->setRange(-limit, limit);
-    if(m_editProfile==m_activeProfile)activateProfile(m_activeProfile);
+}
+
+void MainWindow::updateAxisSettings(int profile, const oc::AxisSettings& settings)
+{
+    m_settings[profile] = settings;
+    if (profile == lcedaProfile) {
+        m_lcedaAxis.setSettings(settings);
+        m_lcedaAxis.reset();
+    }
+    if (profile == m_activeProfile)
+        activateProfile(profile);
 }
 
 void MainWindow::refreshFeelControls(){
@@ -1974,9 +1990,7 @@ QWidget* MainWindow::buildAxisReset(){
             StudioDialog::warning(this, "配置", "无法保存轴设置");
             return;
         }
-        m_settings[profile] = defaults;
-        if (profile == m_activeProfile)
-            activateProfile(profile);
+        updateAxisSettings(profile, defaults);
         if (m_page == 1 && profile == m_editProfile)
             refreshFeelControls();
     });

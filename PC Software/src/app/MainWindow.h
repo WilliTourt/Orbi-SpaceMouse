@@ -62,6 +62,7 @@ private:
     QSystemTrayIcon* m_tray = nullptr;
     QTcpServer* m_lcedaBridge = nullptr;
     QList<QTcpSocket*> m_lcedaClients;
+    QByteArray lcedaStateFrame() const;
     bool eventFilter(QObject* watched,QEvent* event) override;
     QWidget* m_blankTarget=nullptr;
     QPoint m_blankPress;
@@ -83,7 +84,8 @@ private:
     QVariantAnimation* m_inspectorSlide = nullptr;
     QPropertyAnimation* m_viewControlsFade = nullptr;
     QButtonGroup* m_actions = nullptr;
-    static constexpr int profileCount = 5;
+    static constexpr int lcedaProfile = 5;
+    static constexpr int profileCount = lcedaProfile + 1;
     int m_assign[profileCount][2] = {};
     int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
     orbi::core::AxisSettings m_settings[profileCount];
@@ -149,16 +151,19 @@ private:
     void saveFeel();
     // 从处理链读值刷新控件
     void refreshFeelControls();
+    void updateAxisSettings(int profile, const orbi::core::AxisSettings& settings);
     void setProfileTitle(const QString& title);
 
     // ---- 设备 ----
     orbi::core::HidDevice     m_dev;
     orbi::core::AxisProcessor m_axis;
     orbi::core::AxisProcessor m_axisPreview;
+    orbi::core::AxisProcessor m_lcedaAxis;
     std::mutex                m_frameMutex;
     orbi::core::OrbiFrame     m_latest;
     std::atomic<bool>         m_hasFrame{false};
     float                     m_axisOut[orbi::core::OrbiFrame::kAxisCount] = {0};
+    float                     m_lcedaAxisOut[orbi::core::OrbiFrame::kAxisCount] = {0};
 
     // ---- 映射与输出 ----
     orbi::core::MappingEngine m_mapping;

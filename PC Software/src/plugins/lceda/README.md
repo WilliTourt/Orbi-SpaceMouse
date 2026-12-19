@@ -1,6 +1,6 @@
 # Orbi 3D Mouse · 嘉立创 EDA 专业版
 
-使用 Orbi 空间鼠标平移和缩放原理图与 PCB，并在 PCB 3D 预览中平移、缩放和旋转视图。
+使用 Orbi 空间鼠标平移和缩放原理图与 PCB。在 PCB 3D 预览中，Z 轴缩放，Rx、Ry、Rz 围绕查看器的旋转中心旋转。
 
 作者 **WilliTourt** · [Orbi-SpaceMouse 项目仓库](https://github.com/WilliTourt/Orbi-SpaceMouse)
 

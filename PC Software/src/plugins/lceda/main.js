@@ -1,6 +1,6 @@
 const TIMER_ID = "orbi-lceda-navigation";
 const SOCKET_ID = "orbi-lceda-bridge";
-const EXTENSION_VERSION = "0.1.19";
+const EXTENSION_VERSION = "0.1.20";
 const TAB_LISTENER_ID = "orbi-lceda-tab-lifecycle";
 const INPUT_TIMEOUT_MS = 120;
 const RECONNECT_MS = 1500;
@@ -125,7 +125,8 @@ function createRuntime() {
   }
 
   async function update3D(dt) {
-    if (performance.now() < nextCameraRead) return;
+    if (performance.now() < nextCameraRead ||
+        !freshAxes()?.slice(2).some((value) => Math.abs(value) > 0.0001)) return;
     viewOperation = "3D getCamera";
     nextCameraRead = performance.now() + 250;
     const response = await eda.pcb_3DPreview.getCamera();
@@ -140,28 +141,20 @@ function createRuntime() {
     }
     nextCameraRead = 0;
     const axis = freshAxes();
-    if (!axis?.some((value) => Math.abs(value) > 0.0001)) return;
-    const [x, y, z, rx, ry, rz] = axis;
-    const target = { ...current.target };
-    let position = { ...current.position };
-    position = movePointAround(position, target, "x", rx * dt);
-    position = movePointAround(position, target, "y", -ry * dt);
-    position = movePointAround(position, target, "z", -rz * dt);
-    target.x += x * dt;
-    target.y += y * dt;
-    position.x += x * dt;
-    position.y += y * dt;
-    const factor = Math.exp(-z * dt);
+    if (!axis) return;
+    const [, , z, rx, ry, rz] = axis;
+    const update = {};
+    if ([rx, ry, rz].some((value) => Math.abs(value) > 0.0001)) {
+      let position = movePointAround(current.position, current.target, "x", rx * dt);
+      position = movePointAround(position, current.target, "y", -ry * dt);
+      update.position = movePointAround(position, current.target, "z", -rz * dt);
+    }
+    // Use the viewer's zoom scale without moving the camera toward its target.
+    if (Math.abs(z) > 0.0001 && Number.isFinite(current.scale) && current.scale > 0)
+      update.scale = Math.max(1e-5, current.scale * Math.exp(z * dt));
+    if (!update.position && !update.scale) return;
     viewOperation = "3D setCamera";
-    await eda.pcb_3DPreview.setCamera({
-      position: {
-        x: target.x + (position.x-target.x)*factor,
-        y: target.y + (position.y-target.y)*factor,
-        z: target.z + (position.z-target.z)*factor,
-      },
-      target,
-      ...(current.isOrth && z && Number.isFinite(current.scale) ? { scale: current.scale / factor } : {}),
-    });
+    await eda.pcb_3DPreview.setCamera(update);
     lastViewResult = "3D setCamera 已调用";
   }
 

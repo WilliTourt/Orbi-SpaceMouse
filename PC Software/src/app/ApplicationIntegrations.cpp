@@ -35,7 +35,7 @@ public:
         heading->setSpacing(8);
         m_icon = new QLabel;
         const QString iconName = application == "SolidWorks" ? "solidworks"
-            : application == "KiCad" ? "kicad" : application == "Blender" ? "blender" : "kicad";
+            : application == "KiCad" ? "kicad" : application == "Blender" ? "blender" : "lceda";
         m_icon->setPixmap(QIcon(":/art/" + iconName + ".png").pixmap(22, 22));
         m_icon->setFixedSize(24, 24);
         m_title = new QLabel(application);
@@ -48,11 +48,35 @@ public:
         heading->addWidget(m_title);
         heading->addStretch();
         heading->addWidget(m_status);
+        layout->addLayout(heading);
+        if (application == "LCEDA Pro") {
+            auto* bridgeToggle = new AnimatedCheckBox;
+            bridgeToggle->setAccessibleName("LCEDA Pro 扩展桥接");
+            bridgeToggle->setChecked(QSettings().value("integrations/lceda/bridgeEnabled", false).toBool());
+            bridgeToggle->setToolTip("开启 LCEDA Pro 扩展的本机 WebSocket 连接。");
+            heading->addWidget(bridgeToggle);
+            const auto updateStatus = [this](bool enabled) {
+                m_status->setText(enabled ? "桥接已开启" : "桥接已关闭");
+                const bool dark = qApp->property("darkTheme").toBool();
+                const auto* color = enabled ? (dark ? "#74c69d" : "#21864a")
+                                           : (dark ? "#f0bd60" : "#a66a00");
+                m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(color));
+            };
+            updateStatus(bridgeToggle->isChecked());
+            connect(bridgeToggle, &QCheckBox::toggled, this, [this, updateStatus](bool enabled) {
+                if (auto* studio = qobject_cast<MainWindow*>(window()))
+                    studio->setLcedaBridgeEnabled(enabled);
+                updateStatus(enabled);
+            });
+            auto* hint = new QLabel("请在 LCEDA Pro 的扩展管理器中启用 Orbi 3D Mouse，并允许外部交互。");
+            hint->setWordWrap(true);
+            layout->addWidget(hint);
+            return;
+        }
         const QString pathHint = QStringLiteral("程序位置：%1").arg(
             QDir::toNativeSeparators(target()));
         m_icon->setToolTip(pathHint);
         m_title->setToolTip(pathHint);
-        layout->addLayout(heading);
         m_message = new QLabel;
         m_message->setWordWrap(true);
         m_message->setTextFormat(Qt::PlainText);
@@ -259,31 +283,8 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"SolidWorks", "KiCad", "Blender"})
+    for (const auto& application : {"SolidWorks", "KiCad", "Blender", "LCEDA Pro"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
-    auto* bridgeRow = new QHBoxLayout;
-    auto* bridgeLabel = new QLabel("LCEDA Pro 扩展桥接");
-    auto* bridgeToggle = new AnimatedCheckBox;
-    bridgeToggle->setAccessibleName("LCEDA Pro 扩展桥接");
-    bridgeToggle->setChecked(QSettings().value("integrations/lceda/bridgeEnabled", false).toBool());
-    bridgeToggle->setToolTip("为 LCEDA Pro 扩展开启本机 WebSocket 轴数据连接。");
-    bridgeRow->addWidget(bridgeLabel);
-    bridgeRow->addStretch();
-    bridgeRow->addWidget(bridgeToggle);
-    layout->addLayout(bridgeRow);
-    QObject::connect(bridgeToggle, &QCheckBox::toggled, page, [page](bool enabled) {
-        QSettings().setValue("integrations/lceda/bridgeEnabled", enabled);
-        for (auto* window : qApp->topLevelWidgets()) {
-            if (window->inherits("MainWindow")) {
-                QMetaObject::invokeMethod(window, "setLcedaBridgeEnabled",
-                                          Q_ARG(bool, enabled));
-                break;
-            }
-        }
-    });
-    auto* lcedaHelp = new QLabel("开启后将启动本机 WebSocket 桥接。扩展需在 LCEDA Pro 中导入并允许外部交互。");
-    lcedaHelp->setWordWrap(true);
-    layout->addWidget(lcedaHelp);
     layout->addWidget(cards);
     return page;
 }
