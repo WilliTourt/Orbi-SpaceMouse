@@ -1,6 +1,6 @@
 # Orbi
 
-<img src="Imgs/Arts/Orbi%20SpaceMouse.png" alt="Title" style="width: 65%; height: auto; align-items: center;">
+<img src="Imgs/Arts/Orbi%20SpaceMouse.png" alt="Title" style="width: 65%; height: auto; display: block; margin: 0 auto;">
 
 > [ENGLISH](README.md) | [中文](README-zh-CN.md)
 
