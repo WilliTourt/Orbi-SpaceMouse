@@ -29,9 +29,11 @@ The exterior is inspired by 3DConnexion SpaceMouse Wireless.
 - **Battery powered:** a single 2200 mAh Li-ion cell with an AXP202 PMIC; charging and USB state are mirrored on the status LED.
 - **Orbi Studio configuration software:** per-axis deadzone, response curve, inversion and output range; mouse emulation, shortcut and macro mapping; per-application profiles; host software integration. **Windows only for now.**
 
----
-
 ## Hardware
+
+<img src="Imgs/Scr/Orbi XRay.png" alt="Orbi" style="width: 65%; height: auto;">
+
+<img src="Imgs/Scr/Orbi XRay Top.png" alt="Orbi" style="width: 65%; height: auto;">
 
 | Component | Part | Notes |
 |-----------|------|-------|
@@ -45,7 +47,7 @@ The exterior is inspired by 3DConnexion SpaceMouse Wireless.
 | **Mechanics** | Compliant-mechanism knob | Shell parts and diffuser are 3D printed. An aluminium base weight is added. |
 | **Boards** | Main board + bottom board | Designed in EasyEDA Pro; schematics, Gerbers, BOMs and colourised silkscreen files are in the Hardware folder |
 
-For details see: [Hardware documentation](Hardware/README.md)
+For details see: [Hardware documentation](Hardware/README.md), [Assembly guide](Hardware/Assembing%20guide.md)
 
 ## Sensing and solver
 

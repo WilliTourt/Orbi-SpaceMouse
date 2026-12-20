@@ -48,6 +48,8 @@ The full lists are in the [main board BOM](BOMs/BOM_Orbi%20V1%20Motherboard_Sche
 
 ## Main board: MCU and pinout
 
+<img src="/Imgs/Album/IMG_20261025_210213.jpg" alt="Main board" style="width: 65%; height: auto;">
+
 The pin assignment of the ESP32-S3-MINI-1-N8 module is as follows:
 
 | Function | Pin | Connected to |
@@ -69,6 +71,8 @@ The pin assignment of the ESP32-S3-MINI-1-N8 module is as follows:
 - Lighting, keys and two of the magnetic sensors live on the main board; power and USB live on the bottom board. The two I²C buses are routed separately: U1 and U2 share bus A, U3 shares bus B with the AXP202.
 - The strip and the status LED run from the 3V3 rail; there is no separate boost converter on the main board.
 - The UART1 header is only easy to reach on a bare board. With the enclosure on, USB download mode is entered with both keys held for 8 seconds or with a configuration command.
+
+**SB3: shorts ESP_EN to the AXP202 PWROK pin**; soldering it or leaving it open both work.
 
 ---
 
@@ -94,6 +98,8 @@ Origin at the board axis on the Hall plane, in mm:
 
 The bottom board is the power entry of the whole device and holds the only external connector.
 
+<img src="/Imgs/Album/IMG_20261220_141045.jpg" alt="Bottom board" style="width: 65%; height: auto;">
+
 **USB-C input**
 
 - The USB-C 16P receptacle only brings out USB 2.0 D+/D− and VBUS; CC1 and CC2 each have a 5.1 kΩ pull-down, so the device asks the host for 5 V as a sink.
@@ -111,6 +117,10 @@ The bottom board is the power entry of the whole device and holds the only exter
 
 - The AXP202 provides several LDO outputs (LDO1–LDO5, each decoupled) and one DCDC converter: the 2.2 µH inductor L1 produces the 3V3 rail, which feeds the ESP32-S3 module, the three sensors, the LED strip, the keys and the pull-ups on the main board.
 - 3V3, GND, the AXP202 I²C lines, IRQ and PWREN all travel through the 12-pin board-to-board connector.
+
+**SB1: short it when no NTC is used.**
+**SB2: the single-point connection between AGND and GND.**
+**SB3: shorts the AXP202 IPSOUT and PWRON pins**; soldering it is recommended for a stable configuration level.
 
 ---
 
@@ -165,6 +175,8 @@ The online project files (`.epro2`) open with EasyEDA Pro; for fabrication take 
 
 ## Assembly
 
+For the full assembly procedure see the [Assembly guide](/Hardware/Assembing%20guide.md).
+
 - Main board and bottom board mate through the 12-pin 2.0 mm board-to-board connector. The USB-C opening, power switch and battery header are positioned according to the shell.
 - The battery is an 803160 3.7 V pouch cell with a PH2.0 plug; watch polarity and the NTC connection when assembling.
 - SMD parts are mostly 0402 and 0603. U1–U3 are BGA-6 TMAG3001 sensors, the RGB LEDs are 3.5×3.5 mm WS2812B-MINI-V6, and U5 is a 0.4 mm pitch QFN-48.
@@ -174,6 +186,7 @@ The online project files (`.epro2`) open with EasyEDA Pro; for fabrication take 
 
 ## Related documents
 
+- [Assembly guide](Assembing%20guide.md)
 - [Project overview](../README.md)
 - [Firmware and software documentation](../MCU%20Software/README.md)
 - [Orbi Algorithm notes](../MCU%20Software/Orbi%20Algorithm)

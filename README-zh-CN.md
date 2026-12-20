@@ -29,9 +29,11 @@
 - **电池供电：** 单节 2200 mAh 锂离子电池，搭载 AXP202 PMIC，充电和 USB 状态同步反映在状态灯上。
 - **Orbi Studio 配置软件：** 每轴死区、响应曲线、反向和输出范围；模拟鼠标、快捷键和宏映射；按应用配置；对接宿主软件。**目前仅 Windows 端。**
 
----
-
 ## 硬件
+
+<img src="Imgs/Scr/Orbi XRay.png" alt="Orbi" style="width: 65%; height: auto;">
+
+<img src="Imgs/Scr/Orbi XRay Top.png" alt="Orbi" style="width: 65%; height: auto;">
 
 | 元件 | 型号 | 说明 |
 |------|------|------|
@@ -45,7 +47,7 @@
 | **机械** | 柔性机构旋钮 | 外壳零件、柔光罩均为 3D 打印。外加有铝合金配重块 |
 | **电路板** | 主板 + 底板 | 立创 EDA 专业版设计；原理图、Gerber、BOM 和彩色丝印文件都在硬件目录里 |
 
-详情请见：[硬件说明文档](/Hardware/README-zh-CN.md)
+详情请见：[硬件说明文档](/Hardware/README-zh-CN.md)、[组装指南](/Hardware/Assembing%20guide_zh-CN.md)
 
 ## 感知与求解
 
