@@ -163,6 +163,8 @@ Orbi-SpaceMouse/
 - [Project overview](README.md)
 - [Hardware documentation](Hardware/README.md)
 - [Orbi Algorithm notes](MCU%20Software/Orbi%20Algorithm)
+- [Changelog](CHANGELOG.md)
+- [TODOs](TODOs.md)
 
 ## Credits
 

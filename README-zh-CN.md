@@ -163,6 +163,8 @@ Orbi-SpaceMouse/
 - [项目总览](README-zh-CN.md)
 - [硬件说明](Hardware/README-zh-CN.md)
 - [Orbi Algorithm 推导笔记](MCU%20Software/Orbi%20Algorithm)
+- [更新日志](CHANGELOG.md)
+- [待办事项](TODOs.md)
 
 ## 致谢
 
