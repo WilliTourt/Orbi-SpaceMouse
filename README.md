@@ -10,6 +10,8 @@
 
 **Orbi is a six-degree-of-freedom input device for CAD and 3D viewports.**
 
+**Watch the video: [Bilibili](https://www.bilibili.com/video/BV1WnSczHEm3)**
+
 Under the knob hide three small magnets, and on the main board sit three TMAG3001 magnetic sensors. Push, twist, tilt or lift the knob and the magnetic field changes. The ESP32-S3 solves the pose in real time with the LM algorithm and reports it as a standard HID multi-axis controller. Plug in USB-C and it is a wired device; unplug it and BLE takes over.
 
 The Windows companion software, Orbi Studio, handles axis tuning, lighting control, per-application profiles and docking with the host software you actually model in.
