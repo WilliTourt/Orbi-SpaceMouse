@@ -1,6 +1,6 @@
 const TIMER_ID = "orbi-lceda-navigation";
 const SOCKET_ID = "orbi-lceda-bridge";
-const EXTENSION_VERSION = "0.1.22";
+const EXTENSION_VERSION = "0.1.23";
 const TAB_LISTENER_ID = "orbi-lceda-tab-lifecycle";
 const INPUT_TIMEOUT_MS = 120;
 const RECONNECT_MS = 1500;

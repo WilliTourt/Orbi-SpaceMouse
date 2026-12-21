@@ -3,7 +3,7 @@
   "uuid": "ac587a764f3263636bd76e2eee2044c4",
   "displayName": "Orbi 3D Mouse",
   "description": "使用 Orbi 空间鼠标平移和缩放原理图与 PCB，并在 PCB 3D 预览中围绕固定中心旋转和缩放。项目仓库 https://github.com/WilliTourt/Orbi-SpaceMouse",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "publisher": "WilliTourt",
   "engines": { "eda": "^4.1.117" },
   "license": "MIT",
