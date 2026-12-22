@@ -46,7 +46,7 @@ For the soldered parts on the main and power boards, see the BOMs.
 
 | Item | Qty | Where it goes |
 |------|-----|---------------|
-| Brass heat-set nuts | 14 | Pressed into the knob cover (3), spring assembly (3), main shell (8) |
+| M3x4x4 Brass heat-set nuts | 14 | Pressed into the knob cover (3), spring assembly (3), main shell (8) |
 | M3×8 screws | 5 | Lock the diffuser, main board and weight |
 | M3×12 screws | 5 | Lock the spring assembly onto the knob cover (3), lock the power board (2) |
 | M3×16 screws | 4 | Lock the bottom cover |
