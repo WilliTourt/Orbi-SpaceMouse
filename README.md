@@ -47,7 +47,7 @@ The exterior is inspired by 3DConnexion SpaceMouse Wireless.
 | **Battery** | 2200 mAh single-cell Li-ion | Charged through USB-C |
 | **Keys** | 2× tactile buttons | - |
 | **Lighting** | 10× WS2812 RGB + 1 status LED | - |
-| **Magnets** | 3× NdFeB N52, Ø3×6 mm | Pressed into the knob, nominal remanence about 1450 mT |
+| **Magnets** | 3× NdFeB N52, Ø6×3mm mm | Pressed into the knob, nominal remanence about 1450 mT |
 | **Mechanics** | Compliant-mechanism knob | Shell parts and diffuser are 3D printed. An aluminium base weight is added. |
 | **Boards** | Main board + bottom board | Designed in EasyEDA Pro; schematics, Gerbers, BOMs and colourised silkscreen files are in the Hardware folder |
 
