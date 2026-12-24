@@ -237,13 +237,14 @@ void Sys::enterUsbDownload() {
     serial_conf.target     = USB_PHY_TARGET_INT;
     usb_new_phy(&serial_conf, &serial_phy);
 
-    _led.setStatusEffect(Led::SysStatusEffect::UsbDownload);
+    vTaskDelay(pdMS_TO_TICKS(350));
+
+    _led.forceStatusEffect(Led::SysStatusEffect::UsbDownload);
     _led.update();
 
     REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
     SYS_W("USB DOWNLOAD MODE FORCED, RESTARTING...");
 
-    vTaskDelay(pdMS_TO_TICKS(350));
     esp_restart();
 }
 

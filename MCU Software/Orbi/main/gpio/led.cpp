@@ -227,6 +227,16 @@ void Led::reactKey(KeyEvent event) {
     e.key_flash[side].length_ms  = e.key_flash_configured_ms;
 }
 
+void Led::forceStatusEffect(SysStatusEffect effect) {
+    Effects &e = _effects;
+
+    LED_LOG("forced to change led status: %s", status_name(effect));
+    e.pending_status = effect;
+    e.status_transition_active = false;
+    e.event_duration_ms = 0;
+    _applyPendingStatus(nowMs());
+}
+
 void Led::update() {
     if (!_strip) return;
 

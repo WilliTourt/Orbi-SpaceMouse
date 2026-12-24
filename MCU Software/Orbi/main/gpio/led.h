@@ -109,6 +109,9 @@ class Led {
         void setBuiltinLed(bool is_lit);
         void setWhiteBalance(uint8_t r, uint8_t g, uint8_t b);
         void setStatusEffect(SysStatusEffect effect);
+
+        // jump straight to the effect without the fade, for the reset path
+        void forceStatusEffect(SysStatusEffect effect);
         void setUserEffect(const UserEffect &user_effect);
         // color_plain color used by the single color effects, comes from user config
         void setPlainColor(uint8_t r, uint8_t g, uint8_t b);
