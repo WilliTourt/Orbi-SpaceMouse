@@ -315,11 +315,9 @@ void BleHid::applyFasterLink() {
     faster.min_ce_len          = 0;
     faster.max_ce_len          = 0;
 
-#if ORBI_DEBUGGING
-    const int rc = ble_gap_update_params(_conn_handle, &faster);
-    BLE_I("asked for %.2f ms interval (attempt %u), rc=%d",
-             (double)want * 1.25, (unsigned)_link_attempt, rc);
-#endif
+    const int retval = ble_gap_update_params(_conn_handle, &faster);
+    BLE_I("asked for %.2f ms interval (attempt %u), retval=%d",
+             (double)want * 1.25, (unsigned)_link_attempt, retval);
 
     _link_attempt++;
     _link_attempt_ms = now_ms;
