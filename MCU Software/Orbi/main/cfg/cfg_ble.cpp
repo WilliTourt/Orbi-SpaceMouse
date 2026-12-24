@@ -256,9 +256,6 @@ int CfgBle::accessCallback(uint16_t conn_handle, uint16_t attr,
                     const uint8_t cmd = buffer[0];
                     const CfgRW::CmdResult result = CfgRW::instance().execute(cmd, buffer, len);
                     self._sendCmdResp(conn_handle, cmd, (uint8_t)result);
-                    CfgRW::instance().runPending();
-
-                    // reboot and download mode only run once the ack is out
 
                     // GetConfig is answered by pushing the blob right after the ack
                     if (result == CfgRW::CmdResult::Ok && cmd == (uint8_t)CfgRW::Cmd::GetConfig) {
