@@ -3,6 +3,7 @@
 #include "ble_hid.h"
 #include "usb_hid.h"
 #include "cfg_ble.h"
+#include "cfg_rw.h"
 
 #include <cmath>
 
@@ -768,6 +769,9 @@ void Sys::hidLoop() {
                                     pose_now.rx, pose_now.ry, pose_now.rz };
             _hid.setPose(axis);
         }
+
+        // reboot / enter download requested over the config channel
+        CfgRW::instance().runPending();
 
         const bool sent_ok = _hid.sendReport();
         

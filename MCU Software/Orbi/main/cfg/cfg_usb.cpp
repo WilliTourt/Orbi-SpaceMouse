@@ -107,8 +107,11 @@ uint16_t CfgUsb::send(uint8_t *out, uint16_t max_len) {
 
     std::memcpy(out, _host_reply, max_len);
 
-    // reboot and download mode only run once the reply is out
-    CfgRW::instance().runPending();
+    // FW v1.1.7 fix: 
+    // reboot and download mode are not run here: if called CfgRW::instance().runPending() from the
+    // tinyusb task, will uninstalling the driver from inside its own callback
+    // ... causes a deadlock
+    // has moved to hidloop
 
     return max_len;
 }
