@@ -20,9 +20,10 @@ The Windows companion software, Orbi Studio, handles axis tuning, lighting contr
 
 The exterior is inspired by 3DConnexion SpaceMouse Wireless.
 
-<img src="Imgs/Album/IMG_20261218_170735.png" alt="Orbi" style="width: 65%; height: auto;">
+| <img src="Imgs/Album/IMG_20261218_170735.png" alt="Orbi" style="width: 65%; height: auto;"> | <img src="Imgs/Album/IMG_20261218_171118.png" alt="Orbi" style="width: 65%; height: auto;"> |
+|-|-|
 
-<img src="Imgs/Album/IMG_20261218_171118.png" alt="Orbi" style="width: 65%; height: auto;">
+**DIY Cost:** ~110 RMB (~16$) if you have PCB coupons, otherwise ~200(~28.5$).
 
 ## Features
 

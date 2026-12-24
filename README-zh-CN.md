@@ -20,9 +20,10 @@
 
 外形受 3DConnexion SpaceMouse Wireless 启发。
 
-<img src="Imgs/Album/IMG_20261218_170735.png" alt="Orbi" style="width: 65%; height: auto;">
+| <img src="Imgs/Album/IMG_20261218_170735.png" alt="Orbi" style="width: 65%; height: auto;"> | <img src="Imgs/Album/IMG_20261218_171118.png" alt="Orbi" style="width: 65%; height: auto;"> |
+|-|-|
 
-<img src="Imgs/Album/IMG_20261218_171118.png" alt="Orbi" style="width: 65%; height: auto;">
+**复刻成本：** 约 110 RMB （如使用嘉立创 PCB 免费券）
 
 ## 特性
 
