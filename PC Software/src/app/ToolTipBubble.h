@@ -184,6 +184,8 @@ protected:
 private:
     static Placement placementFor(QWidget* target) {
         for (QWidget* widget = target; widget; widget = widget->parentWidget()) {
+            if (widget->property("tooltipPlacement").toString() == QStringLiteral("left"))
+                return Placement::Left;
             const QString name = widget->objectName();
             if (name == "MouseOutputControl" || name == "DeviceStatusIcon")
                 return Placement::Below;

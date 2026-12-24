@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QTime>
 #include <QRegularExpression>
+#include <QVersionNumber>
 #include <atomic>
 #include <array>
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
@@ -39,6 +40,15 @@ void setDeviceStatus(QLabel* badge, const QString& text, const char* state)
 #include <QFormLayout>
 #include "SectionHeading.h"
 #include <QLabel>
+#include <QProgressBar>
+#include <QPlainTextEdit>
+#include <QCryptographicHash>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 #include "ConfigSpinBox.h"
 #include <QPushButton>
 #include <QtEndian>
@@ -532,6 +542,17 @@ class ConfigPage final : public QWidget {
     QByteArray pending;
     QVector<Field> fields;
     QFutureWatcher<Result> watcher;
+    QProcess firmwareProcess;
+    QDialog* firmwareDialog=nullptr;
+    QLabel* firmwareProgressLabel=nullptr;
+    QProgressBar* firmwareProgress=nullptr;
+    QPlainTextEdit* firmwareLog=nullptr;
+    void clearFirmwareFiles() const {
+        const auto dir=QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)+"/OrbiFirmware");
+        for(const auto& name:QStringList{"bootloader.bin","partition-table.bin","ota_data_initial.bin","Orbi.bin","SHA256SUMS.txt"})
+            QFile::remove(dir.filePath(name));
+        dir.rmdir(dir.absolutePath());
+    }
     QTimer poll;
     Advertisement::BluetoothLEAdvertisementWatcher radio{nullptr};
     std::shared_ptr<std::atomic<int>> radioSample;
@@ -576,6 +597,9 @@ class ConfigPage final : public QWidget {
     }
     int generation=0,requestGeneration=0;
 public:
+    ~ConfigPage() override {
+        clearFirmwareFiles();
+    }
     QList<std::function<void(bool)>> unitControls;
     std::function<void(const DeviceSnapshot&)> populate;
     void load(const DeviceSnapshot& snapshot){retryEntryRead=false;++generation;preserveDraft=false;pending.clear();populate(snapshot);}
@@ -880,11 +904,70 @@ public:
         const QString label=it.value();
         auto* button=new HoverButton(label);
         button->setObjectName("Command");
+        if(it.key()==5 || it.key()==6)button->setProperty("commandHoverBackground",true);
         auto* destination=label=="重新标定"?statusForm:form;
         destination->addRow(button);
         button->setProperty("opcode",it.key());
         commands.append(button);
     }
+    auto* firmwareUpdate = new HoverButton("使用 USB 更新到最新固件");
+    firmwareUpdate->setObjectName("Command");
+    firmwareUpdate->setProperty("tooltipPlacement","left");
+    form->addRow(firmwareUpdate);
+    firmwareUpdate->setToolTip("从远程仓库下载最新固件 Release，校验后进入 USB 下载模式刷写");
+    auto* checkFirmwareUpdate = new HoverButton("检查固件更新");
+    checkFirmwareUpdate->setObjectName("Command");
+    about->addRow(checkFirmwareUpdate);
+    auto firmwareUpdateConfirmed=std::make_shared<bool>(false);
+    connect(checkFirmwareUpdate,&QPushButton::clicked,this,[this,checkFirmwareUpdate,firmwareUpdate,firmwareUpdateConfirmed,firmware] {
+        checkFirmwareUpdate->setEnabled(false);
+        checkFirmwareUpdate->setText("正在检查…");
+        auto* network=new QNetworkAccessManager(checkFirmwareUpdate);
+        QNetworkRequest request(QUrl("https://github.com/WilliTourt/Orbi-SpaceMouse/releases.atom"));
+        request.setRawHeader("User-Agent","OrbiStudio");
+        request.setTransferTimeout(20000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+        auto* reply=network->get(request);
+        connect(reply,&QNetworkReply::finished,this,[this,reply,network,checkFirmwareUpdate,firmwareUpdate,firmwareUpdateConfirmed,firmware] {
+            const auto data=reply->readAll();
+            const auto error=reply->error();
+            const auto errorText=reply->errorString();
+            reply->deleteLater();
+            network->deleteLater();
+            checkFirmwareUpdate->setEnabled(true);
+            checkFirmwareUpdate->setText("检查固件更新");
+            if(error!=QNetworkReply::NoError) {
+                StudioDialog::warning(checkFirmwareUpdate,"检查固件更新",
+                    QString("无法查询 GitHub 固件发布信息。\n%1").arg(errorText));
+                return;
+            }
+            const QString feed=QString::fromUtf8(data);
+            const auto match=QRegularExpression(QStringLiteral("/releases/tag/(fw-v[^\\\"\\s<]+)")).match(feed);
+            const auto latest=match.hasMatch()?match.captured(1):QString{};
+            if(latest.isEmpty()) {
+                StudioDialog::information(checkFirmwareUpdate,"检查固件更新","GitHub 上没有找到可用的固件更新。");
+                return;
+            }
+            QString latestVersion=latest;
+            latestVersion.remove(QRegularExpression(QStringLiteral("^fw-v")));
+            QString currentVersion=firmware->text();
+            currentVersion.remove(QRegularExpression(QStringLiteral("^v")));
+            const auto available=QVersionNumber::fromString(latestVersion);
+            const auto current=QVersionNumber::fromString(currentVersion);
+            if(available.isNull() || (!current.isNull() && QVersionNumber::compare(available,current)<=0)) {
+                StudioDialog::information(checkFirmwareUpdate,"检查固件更新","设备固件已是最新版本。");
+                return;
+            }
+            const auto choice=StudioDialog::question(checkFirmwareUpdate,"检查固件更新",
+                QString("发现固件 %1，当前设备为 %2。\n更新吗？")
+                    .arg(latest,currentVersion.isEmpty()?QStringLiteral("未知版本"):currentVersion),
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No);
+            if(choice==QMessageBox::Yes) {
+                *firmwareUpdateConfirmed=true;
+                firmwareUpdate->click();
+            }
+        });
+    });
     auto renderOffsets=[=,this](bool degrees){
         rotationUnit->setText(degrees?"旋转 (°)":"旋转 (rad)");
         if(currentConfig.isEmpty())return;
@@ -917,7 +1000,7 @@ public:
     bottom->addWidget(save, 0, Qt::AlignBottom);
     layout->addLayout(bottom);
 
-    auto run=[=,this](Edits edits,QByteArray cmd){
+    std::function<void(Edits,QByteArray)> run=[=,this](Edits edits,QByteArray cmd){
         if(watcher.isRunning())return;
         requestGeneration=++generation;
         pending=cmd;
@@ -1010,10 +1093,6 @@ public:
         signalCaption->setText(usb ? "连接方式" : "蓝牙信号 (RSSI)");
         if (usb)
             signal->setText("USB");
-        for (auto* button : commands) {
-            const int opcode = button->property("opcode").toInt();
-            button->setEnabled(!usb || (opcode != 5 && opcode != 6));
-        }
         for(auto& f:fields){
             const auto draft=f.value();
             const bool edited=preserveDraft && !f.displayed.isEmpty() && draft!=f.displayed;
@@ -1035,6 +1114,9 @@ public:
         if(requestGeneration!=generation)return;
         const auto r=watcher.result();refresh->setEnabled(true);
         if(!r.error.isEmpty()){
+            const bool hasConfiguration=!currentConfig.isEmpty();
+            for(auto* group:deviceSections)group->setEnabled(hasConfiguration);
+            save->setEnabled(hasConfiguration);
             if(!pending.isEmpty() && pending[0]==5){
                 if(!id.isEmpty()){pairingClock->stop();pairingNotice->hide();}
             }
@@ -1047,7 +1129,7 @@ public:
         }
         if (r.config.isEmpty()) {
             message->setText(pending == QByteArray(1, char(enterDownloadOpcode))
-                ? "设备已确认下载模式命令，将重启并断开当前连接。"
+                ? "设备已进入下载模式，将断开当前连接。"
                 : "设备已确认命令。重新连接后可读取配置。");
             return;
         }
@@ -1117,6 +1199,180 @@ public:
             pairingNotice->show();pairingClock->start(1000);
         }
         run({},cmd);
+    });
+    QObject::connect(firmwareUpdate,&QPushButton::clicked,this,[=,this]{
+        if(dirty()){message->setText("请先写入修改，或读取设备配置以放弃修改。");return;}
+        if(!*firmwareUpdateConfirmed && StudioDialog::question(this,"更新固件","将下载并校验最新固件，使用 USB 烧录。继续？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        *firmwareUpdateConfirmed=false;
+        clearFirmwareFiles();
+        if(firmwareProcess.state()!=QProcess::NotRunning){message->setText("固件更新已在进行中。");return;}
+        auto* dialog=new QDialog(window());
+        firmwareDialog=dialog;
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowModality(Qt::WindowModal);
+        dialog->setWindowTitle("Orbi 固件更新");
+        dialog->setMinimumWidth(680);
+        auto* dialogLayout=StudioDialog::layoutFor(*dialog);
+        dialogLayout->addLayout(StudioDialog::heading("正在更新固件","请保持连接，刷写完成后设备会自动重启。",":/art/dialog-info.svg"));
+        firmwareProgressLabel=new QLabel("正在连接 GitHub…");
+        firmwareProgressLabel->setWordWrap(true);
+        dialogLayout->addWidget(firmwareProgressLabel);
+        auto* progressRow=new QHBoxLayout;
+        progressRow->setSpacing(18);
+        auto* totalProgressLabel=new QLabel("总进度");
+        totalProgressLabel->setFixedWidth(54);
+        progressRow->addWidget(totalProgressLabel);
+        firmwareProgress=new QProgressBar;
+        firmwareProgress->setRange(0,100);
+        firmwareProgress->setValue(0);
+        progressRow->addWidget(firmwareProgress,1,Qt::AlignVCenter);
+        dialogLayout->addLayout(progressRow);
+        dialogLayout->addWidget(new QLabel("烧录日志"));
+        firmwareLog=new QPlainTextEdit;
+        firmwareLog->setReadOnly(true);
+        firmwareLog->setObjectName("FirmwareLog");
+        firmwareLog->setMaximumBlockCount(400);
+        firmwareLog->setMinimumHeight(130);
+        firmwareLog->setMaximumHeight(220);
+        firmwareLog->setStyleSheet("QPlainTextEdit#FirmwareLog { font-size:10px; }");
+        dialogLayout->addWidget(firmwareLog);
+        dialog->show();
+        firmwareUpdate->setEnabled(false);
+        message->setText("正在下载固件并校验 SHA-256…");
+        auto* network=new QNetworkAccessManager(dialog);
+        auto files=std::make_shared<QMap<QString,QByteArray>>();
+        auto names=std::make_shared<QStringList>(QStringList{"bootloader.bin","partition-table.bin","ota_data_initial.bin","Orbi.bin","SHA256SUMS.txt"});
+        auto output=std::make_shared<QString>();
+        auto firmwareTag=std::make_shared<QString>();
+        auto phase=std::make_shared<int>(0);
+        auto python=std::make_shared<QString>();
+        auto flashSizes=std::make_shared<QVector<qint64>>();
+        auto beginBoot=std::make_shared<std::function<void()>>();
+        auto startFlash=std::make_shared<std::function<void()>>();
+        *startFlash=[this,message,firmwareUpdate,output,phase,python,flashSizes]{
+            *phase=3;
+            firmwareProgressLabel->setText("正在连接 USB 下载器并擦写固件…");
+            firmwareProgress->setRange(0,100);firmwareProgress->setValue(72);
+            firmwareLog->clear();
+            QStringList args{"-m","esptool","--chip","esp32s3","--before","default-reset","--after","hard-reset","write-flash","--flash-mode","dio","--flash-freq","80m","--flash-size","8MB"};
+            args<<"0x0";
+            const auto dir=QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)+"/OrbiFirmware");
+            *flashSizes={QFileInfo(dir.filePath("bootloader.bin")).size(),QFileInfo(dir.filePath("partition-table.bin")).size(),QFileInfo(dir.filePath("ota_data_initial.bin")).size(),QFileInfo(dir.filePath("Orbi.bin")).size()};
+            args<<dir.filePath("bootloader.bin")<<"0x8000"<<dir.filePath("partition-table.bin")<<"0xf000"<<dir.filePath("ota_data_initial.bin")<<"0x20000"<<dir.filePath("Orbi.bin");
+            firmwareProcess.start(*python,args);
+        };
+        *beginBoot=[this,message,run,startFlash]{
+            firmwareProgressLabel->setText("固件校验通过，进入下载模式…");
+            firmwareProgress->setRange(0,100);firmwareProgress->setValue(70);
+            message->setText("固件校验通过，设备正在进入下载模式…");
+            run({},QByteArray(1,char(enterDownloadOpcode)));
+            QTimer::singleShot(2500,this,[startFlash]{(*startFlash)();});
+        };
+        firmwareProcess.setProcessChannelMode(QProcess::MergedChannels);
+        connect(&firmwareProcess,&QProcess::readyRead,this,[this,output,phase,flashSizes]{
+            const auto text=QString::fromLocal8Bit(firmwareProcess.readAll()).trimmed();
+            if(text.isEmpty())return;
+            *output+=text+"\n";
+            const auto lines=text.split(QRegularExpression("[\\r\\n]+"),Qt::SkipEmptyParts);
+            for(const auto& line:lines){
+                const auto addressMatch=QRegularExpression("Writing at 0x([0-9a-fA-F]+)").match(line);
+                if(*phase==3 && addressMatch.hasMatch() && !flashSizes->isEmpty()){
+                    bool addressValid=false;
+                    const quint64 address=addressMatch.captured(1).toULongLong(&addressValid,16);
+                    if(addressValid){
+                        const QVector<quint64> starts{0x0,0x8000,0xf000,0x20000};
+                        qint64 completed=0;
+                        qint64 total=0;
+                        for(const auto size:*flashSizes)total+=size;
+                        for(qsizetype i=0;i<flashSizes->size();++i){
+                            const quint64 start=starts[i];
+                            const quint64 end=start+quint64(flashSizes->at(i));
+                            if(address>=start && address<=end){
+                                completed+=qint64(address-start);
+                                break;
+                            }
+                            completed+=flashSizes->at(i);
+                        }
+                        if(total>0)firmwareProgress->setValue(72+qBound(0,int(completed*28/total),28));
+                    }
+                }else if(!line.isEmpty()){
+                    firmwareLog->appendPlainText(line);
+                }
+            }
+        });
+        connect(&firmwareProcess,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this,message,firmwareUpdate,output,phase,beginBoot,startFlash]{
+            const int code=firmwareProcess.exitCode();
+            const auto status=firmwareProcess.exitStatus();
+            if(status!=QProcess::NormalExit||code!=0){
+                if(*phase==1){
+                    *phase=2;*output={};firmwareProgressLabel->setText("正在安装 esptool 到当前用户 Python 环境…");firmwareProgress->setValue(67);
+                    firmwareProcess.start(QStandardPaths::findExecutable("python.exe"),{"-m","pip","install","--user","--disable-pip-version-check","esptool"});return;
+                }
+                firmwareUpdate->setEnabled(true);
+                firmwareProgressLabel->setText(*phase==3?"固件刷写失败，详细信息见下方日志。":"esptool 安装失败，详细信息见下方日志。");
+                message->setText((*phase==3?"固件刷写失败，设备可能需要重新进入下载模式后重试。":"esptool 安装失败，设备尚未进入下载模式。"));
+                clearFirmwareFiles();
+                return;
+            }
+            if(*phase==1||*phase==2){
+                *output={};
+                if(*phase==2){firmwareProgress->setRange(0,100);firmwareProgress->setValue(69);firmwareProgressLabel->setText("esptool 已安装，将开始写入设备…");}
+                (*beginBoot)();return;
+            }
+            firmwareUpdate->setEnabled(true);firmwareProgress->setValue(100);firmwareProgressLabel->setText("固件刷写完成，可以关闭此窗口。");message->setText("固件刷写完成。");
+            clearFirmwareFiles();
+        });
+        auto downloadNext=std::make_shared<std::function<void(int)>>();
+        *downloadNext=[this,network,files,names,downloadNext,beginBoot,message,firmwareUpdate,firmwareTag,python,phase](int index){
+            if(index>=names->size()){
+                firmwareProgressLabel->setText("下载完成，正在校验固件文件…");firmwareProgress->setValue(60);
+                QMap<QString,QByteArray> expected;
+                const auto lines=QString::fromUtf8(files->value("SHA256SUMS.txt")).split('\n',Qt::SkipEmptyParts);
+                for(const auto& line:lines){const auto parts=line.simplified().split(' ');if(parts.size()==2){auto filename=parts[1];filename.remove('*');expected.insert(filename,parts[0].toLower().toUtf8());}}
+                for(const auto& name:std::as_const(*names).mid(0,4)){
+                    const auto actual=QCryptographicHash::hash(files->value(name),QCryptographicHash::Sha256).toHex();
+                    if(expected.value(name)!=actual){firmwareProgressLabel->setText("校验失败："+name+" 的 SHA-256 不匹配。设备尚未进入下载模式。");message->setText("固件校验失败，设备未更改。");firmwareUpdate->setEnabled(true);clearFirmwareFiles();return;}
+                }
+                firmwareProgress->setValue(65);
+                const auto dir=QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)+"/OrbiFirmware");QDir().mkpath(dir.absolutePath());
+                for(auto it=files->cbegin();it!=files->cend();++it){QFile file(dir.filePath(it.key()));if(!file.open(QIODevice::WriteOnly)||file.write(it.value())!=it.value().size()){firmwareProgressLabel->setText("无法保存已校验的固件文件："+it.key());firmwareUpdate->setEnabled(true);clearFirmwareFiles();return;}file.close();}
+                *python=QStandardPaths::findExecutable("python.exe");
+                if(python->isEmpty())*python=QStandardPaths::findExecutable("python");
+                if(python->isEmpty()){firmwareProgressLabel->setText("固件已下载校验，但未找到 Python。设备尚未进入下载模式。");firmwareUpdate->setEnabled(true);clearFirmwareFiles();return;}
+                firmwareProgressLabel->setText("固件校验通过，正在检查 esptool…");firmwareProgress->setValue(65);*phase=1;firmwareProcess.start(*python,{"-m","esptool","version"});return;
+            }
+            const auto name=names->at(index);
+            const auto url=QUrl(QStringLiteral("https://github.com/WilliTourt/Orbi-SpaceMouse/releases/download/%1/%2").arg(*firmwareTag,name));
+            QNetworkRequest request(url);request.setRawHeader("User-Agent","OrbiStudio");request.setTransferTimeout(120000);request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+            auto* reply=network->get(request);
+            connect(reply,&QNetworkReply::downloadProgress,this,[this,name,index](qint64 received,qint64 total){if(total>0){const int percent=qBound(0,int(received*100/total),100);firmwareProgress->setRange(0,100);firmwareProgress->setValue(index*12+percent*12/100);firmwareProgressLabel->setText(QString("正在下载 %1 · %2 / %3 KB").arg(name).arg(received/1024).arg(total/1024));}});
+            connect(reply,&QNetworkReply::finished,this,[this,reply,files,name,index,downloadNext,message,firmwareUpdate]{
+                const auto data=reply->readAll();const auto error=reply->error();reply->deleteLater();
+                if(error!=QNetworkReply::NoError||data.isEmpty()){
+                    const int http=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    firmwareProgressLabel->setText(QString("固件附件下载失败：%1\nQt 网络错误：%2\nHTTP 状态：%3\n%4\n%5").arg(name).arg(int(error)).arg(http?QString::number(http):QStringLiteral("无")).arg(reply->errorString(),reply->url().toString()));
+                    message->setText("固件下载失败，设备未更改。");firmwareUpdate->setEnabled(true);clearFirmwareFiles();return;
+                }
+                files->insert(name,data);(*downloadNext)(index+1);
+            });
+        };
+        firmwareProgressLabel->setText("正在查询 GitHub 固件版本…");
+        QNetworkRequest releaseRequest(QUrl("https://github.com/WilliTourt/Orbi-SpaceMouse/releases.atom"));
+        releaseRequest.setRawHeader("User-Agent","OrbiStudio");releaseRequest.setTransferTimeout(20000);releaseRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+        auto* releaseReply=network->get(releaseRequest);
+        connect(releaseReply,&QNetworkReply::finished,this,[this,releaseReply,downloadNext,firmwareTag,firmwareUpdate,message]{
+            const auto data=releaseReply->readAll();const auto error=releaseReply->error();releaseReply->deleteLater();
+            if(error!=QNetworkReply::NoError){
+                const int http=releaseReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                firmwareProgressLabel->setText(QString("GitHub Release 订阅请求失败\nQt 网络错误：%1\nHTTP 状态：%2\n%3\n%4").arg(int(error)).arg(http?QString::number(http):QStringLiteral("无")).arg(releaseReply->errorString(),releaseReply->url().toString()));
+                message->setText("固件版本查询失败，设备未更改。");firmwareUpdate->setEnabled(true);return;
+            }
+            const QString feed=QString::fromUtf8(data);
+            const auto match=QRegularExpression(QStringLiteral("/releases/tag/(fw-v[^\\\"\\s<]+)")).match(feed);
+            if(match.hasMatch())*firmwareTag=match.captured(1);
+            if(firmwareTag->isEmpty()){firmwareProgressLabel->setText("GitHub 上没有找到 fw-v* 固件 Release。");message->setText("固件下载失败，设备未更改。");firmwareUpdate->setEnabled(true);return;}
+            firmwareProgressLabel->setText("正在下载固件 " + *firmwareTag + "…");firmwareProgress->setValue(0);(*downloadNext)(0);
+        });
     });
     populate({});
     }

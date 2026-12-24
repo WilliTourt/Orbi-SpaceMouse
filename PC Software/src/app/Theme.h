@@ -240,6 +240,7 @@ inline QString colors(bool dark,int corners=2)
         QPushButton#Action:checked {background:%4;color:%1;border-left:3px solid %1;}
         QPushButton#Command {text-align:left;color:%1;padding:10px 14px;}
         QPushButton#Command:hover,QPushButton#Action:hover,#ViewToggle:hover,QPushButton#ProfileTab:hover {background:%4;}
+        QPushButton#Command[commandHoverBackground="true"]:hover {background:%4;}
         #Apply,#StatusBadge {border-radius:2px;}
         #StatusCaption {font-weight:500;color:%5;padding:0;}
         QCheckBox {spacing:10px;padding:7px 5px;}

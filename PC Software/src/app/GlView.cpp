@@ -351,10 +351,10 @@ void GlView::setJoystickPose(const orbi::core::OrbiFrame& frame)
     constexpr float unitsPerMm = .040f;
     const QVector3D pivot(0, (41.f-24.f)*unitsPerMm, 0);
     QMatrix4x4 pose;
-    pose.translate(unitsPerMm*QVector3D(physical(Frame::X),-physical(Frame::Z),physical(Frame::Y)));
+    pose.translate(unitsPerMm*QVector3D(physical(Frame::X),physical(Frame::Z),-physical(Frame::Y)));
     pose.translate(pivot);
-    pose.rotate(qRadiansToDegrees(physical(Frame::Rz)),0,-1,0);
-    pose.rotate(qRadiansToDegrees(physical(Frame::Ry)),0,0,1);
+    pose.rotate(qRadiansToDegrees(-physical(Frame::Rz)),0,-1,0);
+    pose.rotate(qRadiansToDegrees(-physical(Frame::Ry)),0,0,1);
     pose.rotate(qRadiansToDegrees(physical(Frame::Rx)),1,0,0);
     pose.translate(-pivot);
     if (pose == m_joystickPose) return;

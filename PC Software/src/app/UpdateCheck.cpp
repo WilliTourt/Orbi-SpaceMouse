@@ -20,6 +20,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QVersionNumber>
+#include <windows.h>
 
 namespace {
 
@@ -84,6 +85,16 @@ void downloadAndInstall(QPushButton* button, const QUrl& url, const QString& ver
                 QFile::remove(installerPath);
                 StudioDialog::warning(button, "检查更新", "无法启动更新安装程序。");
                 return;
+            }
+            const auto escapedPath = QString(installerPath).replace("'", "''");
+            const auto cleanupCommand = QStringLiteral(
+                "$p='%1'; while (Test-Path -LiteralPath $p) { "
+                "try { Remove-Item -LiteralPath $p -Force -ErrorAction Stop; break } "
+                "catch { Start-Sleep -Seconds 2 } }").arg(escapedPath);
+            if (!QProcess::startDetached(QStandardPaths::findExecutable("powershell.exe"),
+                    {"-NoProfile", "-WindowStyle", "Hidden", "-Command", cleanupCommand})) {
+                MoveFileExW(reinterpret_cast<LPCWSTR>(installerPath.utf16()), nullptr,
+                            MOVEFILE_DELAY_UNTIL_REBOOT);
             }
             QTimer::singleShot(0, qApp, &QCoreApplication::quit);
         });
