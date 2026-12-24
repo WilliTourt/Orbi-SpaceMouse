@@ -489,6 +489,19 @@ void Led::_renderStatusEffect(uint32_t elapsed_ms) {
             return;
         }
 
+        case SysStatusEffect::UsbDownload: { 
+            setBasicBrightness(85);
+
+            _fillAll(0, 0, 0);
+            _fill(0, 255, 233, 0);
+            _fill(2, 255, 233, 0);
+            _fill(4, 255, 233, 0);
+            _fill(5, 255, 233, 0);
+            _fill(7, 255, 233, 0);
+            _fill(9, 255, 233, 0);
+            return;
+        }
+
         case SysStatusEffect::Error: {
             // red fast blink
             const bool is_lit = _blinkLit(STATUS_EFFECT_ERROR_BLINK, elapsed_ms);

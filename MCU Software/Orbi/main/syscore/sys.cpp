@@ -236,13 +236,13 @@ void Sys::enterUsbDownload() {
     serial_conf.target     = USB_PHY_TARGET_INT;
     usb_new_phy(&serial_conf, &serial_phy);
 
-    _led.setStatusEffect(Led::SysStatusEffect::Off);
+    _led.setStatusEffect(Led::SysStatusEffect::UsbDownload);
     _led.update();
 
     REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
     SYS_W("USB DOWNLOAD MODE FORCED, RESTARTING...");
 
-    vTaskDelay(pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(350));
     esp_restart();
 }
 
@@ -490,7 +490,7 @@ void Sys::sysLoop() {
 
         // the board led follows the config and lights up only when
         // the device is actually working
-        _led.setBuiltinLed(_cfg.get().led_builtin_led && _state == State::Running);
+        // _led.setBuiltinLed(_cfg.get().led_builtin_led && _state == State::Running);
 
         const Led::SysStatusEffect effect =
             _pickLedEffect(_state, _pwr.getPercent(), _pwr.isUsbIn(),

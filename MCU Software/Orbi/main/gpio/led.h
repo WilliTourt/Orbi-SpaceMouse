@@ -30,6 +30,7 @@ class Led {
                 Calibrating,    // blue blink
                 LowBattery,     // amber pulse
                 Charging,       // green breathing
+                UsbDownload,    // 6 yellow lights
                 Error           // red fast blink
             };
 
