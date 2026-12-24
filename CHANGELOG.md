@@ -2,6 +2,13 @@
 
 ## Firmware
 
+### v1.1.7 — 2026-12-24
+
+- 修复正式版（`ORBI_DEBUGGING = 0`）下 BLE 连接参数更新失效的问题，链路提速重新生效。
+  Fixed the BLE connection parameter update being compiled out in release builds (`ORBI_DEBUGGING = 0`); the link speed-up works again.
+- 修复上位机触发 USB 下载模式时无响应、不重启，以及 BLE 命令收不到应答的问题；新增 `UsbDownload` 黄色灯效。
+  Fixed USB going silent and not rebooting when download mode was requested from the app, and missing acknowledgements for BLE commands; added the yellow `UsbDownload` LED effect.
+
 ### v1.1.6 — 2026-12-18
 
 - USB 状态快照更新：STATUS 加入电量百分比、硬件版本字符串、USB 已挂载标志；固件说明与联调配套 Orbi Studio v1.4.1。
