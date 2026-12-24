@@ -1,0 +1,18 @@
+Orbi SpaceMouse FW Flash note
+============================
+
+Please use ESP Flash Dowmload Tool or esptool.py or something like that. You can use both USB-OTG or Serial-JTAG
+
+FW Version：1.1.7
+HW Version：Rev1.1
+Target：ESP32-S3
+Flash：8 MB，DIO，80 MHz
+Flash Encrypt / Secure Boot：None
+
+Addrs
+----------------------------------
+
+0x0            bootloader.bin           bootloader
+0x8000      partition-table.bin     partition table
+0xf000       ota_data_initial.bin    OTA data
+0x20000    Orbi.bin                      App
