@@ -10,7 +10,7 @@
 
 **Orbi 是一台用于 CAD 和 3D 视角的六自由度输入设备。**
 
-**观看此视频了解更多：[Bilibili](https://www.bilibili.com/video/BV1WnSczHEm3)**
+**观看此视频了解更多：[Bilibili](https://www.bilibili.com/video/BV1WnSczHEm3)** ，或者看一段 [40 秒功能 Demo](/demo.mp4)
 
 **可以直接购买成品或零件包：[Bilibili 商品链接](https://mall.bilibili.com/neul-next/detailuniversal/detail.html?page=detailuniversal_detail&itemsId=43149082&loadingShow=1&noTitleBar=1&msource=merchant_share#noReffer=true)**
 
@@ -54,7 +54,7 @@
 | **机械** | 柔性机构旋钮 | 外壳零件、柔光罩均为 3D 打印。外加有铝合金配重块 |
 | **电路板** | 主板 + 底板 | 立创 EDA 专业版设计；原理图、Gerber、BOM 和彩色丝印文件都在硬件目录里 |
 
-详情请见：[硬件说明文档](/Hardware/README-zh-CN.md)、[组装指南](/Hardware/Assembing%20guide_zh-CN.md)
+详情请见：[硬件说明文档](/Hardware/README-zh-CN.md)、[组装指南](/Hardware/Assembling%20guide_zh-CN.md)
 
 ## 感知与求解
 

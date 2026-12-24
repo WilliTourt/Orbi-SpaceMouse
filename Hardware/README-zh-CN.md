@@ -175,7 +175,7 @@ ESP32-S3-MINI-1-N8 模组引脚分配如下：
 
 ## 装配
 
-零件的总装详情请见 [装配指南](/Hardware/Assembing%20guide_zh-CN.md)。
+零件的总装详情请见 [装配指南](/Hardware/Assembling%20guide_zh-CN.md)。
 
 - 主板与底板通过 12 针 2.0 mm 板对板连接器对插；底板上的 USB-C 开口、电源开关和电池座朝向由外壳决定。
 - 电池用 803160 3.7 V 软包，插头是 PH2.0，装配时注意极性与 NTC 插座。
@@ -186,7 +186,7 @@ ESP32-S3-MINI-1-N8 模组引脚分配如下：
 
 ## 相关文档
 
-- [装配指南](Assembing%20guide_zh-CN.md)
+- [装配指南](Assembling%20guide_zh-CN.md)
 - [项目总览](../README-zh-CN.md)
 - [固件与软件说明](../MCU%20Software/README-zh-CN.md)
 - [Orbi Algorithm 推导笔记](../MCU%20Software/Orbi%20Algorithm)

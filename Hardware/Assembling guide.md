@@ -61,6 +61,8 @@ Tools: an M3 hex key driver, tweezers, and a press tool for inserting the heat-s
 
 ## 2. Assembly steps
 
+Here's **[Assembling Animation](/Hardware/assembing_guide.mp4)**。
+
 1. Turn the **knob cover upside down** and press the **3 brass nuts** into the three prepared holes. Press each one all the way down and keep it flat — no tilt.
 2. Press **3 brass nuts** into the **spring assembly**. Seat the nut-equipped spring assembly into the knob cover, align the holes and tighten the **M3×12** screws.
 3. Install the **three magnet groups** one by one into the knob assembly. Each group is a double layer made of two Ø6×3 mm magnets, six pieces in total. ⚠ Keep the **orientation of the three groups consistent** ⚠, and check that each group sits flat and fully seated. **The N pole facing the board is recommended.**

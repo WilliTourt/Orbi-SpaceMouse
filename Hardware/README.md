@@ -175,7 +175,7 @@ The online project files (`.epro2`) open with EasyEDA Pro; for fabrication take 
 
 ## Assembly
 
-For the full assembly procedure see the [Assembly guide](/Hardware/Assembing%20guide.md).
+For the full assembly procedure see the [Assembly guide](/Hardware/Assembling%20guide.md).
 
 - Main board and bottom board mate through the 12-pin 2.0 mm board-to-board connector. The USB-C opening, power switch and battery header are positioned according to the shell.
 - The battery is an 803160 3.7 V pouch cell with a PH2.0 plug; watch polarity and the NTC connection when assembling.
@@ -186,7 +186,7 @@ For the full assembly procedure see the [Assembly guide](/Hardware/Assembing%20g
 
 ## Related documents
 
-- [Assembly guide](Assembing%20guide.md)
+- [Assembly guide](Assembling%20guide.md)
 - [Project overview](../README.md)
 - [Firmware and software documentation](../MCU%20Software/README.md)
 - [Orbi Algorithm notes](../MCU%20Software/Orbi%20Algorithm)

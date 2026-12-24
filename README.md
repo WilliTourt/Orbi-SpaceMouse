@@ -10,7 +10,7 @@
 
 **Orbi is a six-degree-of-freedom input device for CAD and 3D viewports.**
 
-**Watch the video: [Bilibili](https://www.bilibili.com/video/BV1WnSczHEm3)**
+**Watch the video: [Bilibili](https://www.bilibili.com/video/BV1WnSczHEm3)**，or view the [40 secs demo](/demo.mp4)
 
 **Buy products or parts packages: [Bilibili product link](https://mall.bilibili.com/neul-next/detailuniversal/detail.html?page=detailuniversal_detail&itemsId=43149082&loadingShow=1&noTitleBar=1&msource=merchant_share#noReffer=true)**
 
@@ -54,7 +54,7 @@ The exterior is inspired by 3DConnexion SpaceMouse Wireless.
 | **Mechanics** | Compliant-mechanism knob | Shell parts and diffuser are 3D printed. An aluminium base weight is added. |
 | **Boards** | Main board + bottom board | Designed in EasyEDA Pro; schematics, Gerbers, BOMs and colourised silkscreen files are in the Hardware folder |
 
-For details see: [Hardware documentation](Hardware/README.md), [Assembly guide](Hardware/Assembing%20guide.md)
+For details see: [Hardware documentation](Hardware/README.md), [Assembly guide](Hardware/Assembling%20guide.md)
 
 ## Sensing and solver
 
