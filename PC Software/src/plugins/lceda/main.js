@@ -1,6 +1,6 @@
 const TIMER_ID = "orbi-lceda-navigation";
 const SOCKET_ID = "orbi-lceda-bridge";
-const EXTENSION_VERSION = "0.1.23";
+const EXTENSION_VERSION = "0.1.24";
 const TAB_LISTENER_ID = "orbi-lceda-tab-lifecycle";
 const INPUT_TIMEOUT_MS = 120;
 const RECONNECT_MS = 1500;
@@ -300,18 +300,22 @@ function createRuntime() {
     setTimeout(() => {
       const axes = latestState?.axis?.map((value) => Number(value).toFixed(2)).join(", ") ?? "无数据";
       const age = lastReceiveTime ? `${((performance.now()-lastReceiveTime)/1000).toFixed(1)}s` : "从未收到";
-      const status = [
-        `扩展版本：${EXTENSION_VERSION}`,
-        `WebSocket: ${bridgeConnected ? "已连接" : "正在连接"}`,
-        `设备: ${!latestState || performance.now() - lastReceiveTime >= INPUT_TIMEOUT_MS ? "等待桥接数据" : latestState.connected ? "已连接" : "未连接"}`,
-        `数据更新时间: ${age}`,
-        `六轴 XYZ/RxRyRz: ${axes}`,
-        `收到的状态帧: ${receiveCount}`,
-        lastReceiveTime && performance.now() - lastReceiveTime >= INPUT_TIMEOUT_MS ? "桥接数据超时，已暂停轴输入" : "",
-        receiveError ? `数据解析错误: ${receiveError}` : "",
-        `当前标签: ${currentDocument?.documentType ?? "未获取"}`,
-        `视图更新: ${lastViewResult}`,
-      ].join("\n");
+      const dataTimedOut = lastReceiveTime && performance.now() - lastReceiveTime >= INPUT_TIMEOUT_MS;
+      const deviceStatus = !latestState || dataTimedOut
+        ? "等待 Orbi Studio 数据"
+        : latestState.connected ? "设备已连接" : "设备未连接";
+      const viewStatus = currentDocument?.documentType === 15
+        ? "当前视图：PCB 3D"
+        : [1, 3, 4].includes(currentDocument?.documentType)
+          ? "当前视图：2D"
+          : "等待打开可导航的视图";
+      const details = [
+        !bridgeConnected ? "Orbi Studio 桥接未连接" : "",
+        !latestState ? receiveError : "",
+        dataTimedOut ? "轴数据超时，导航已暂停" : "",
+        lastViewResult.startsWith("视图 API 错误") ? lastViewResult : "",
+      ].filter(Boolean);
+      const status = [deviceStatus, viewStatus, ...details].join("\n");
       eda.sys_Dialog.showInformationMessage(status, "Orbi 3D Mouse");
     }, 600);
   }
