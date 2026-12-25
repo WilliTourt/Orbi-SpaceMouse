@@ -99,6 +99,8 @@ function Detect-Exe([string]$Name) {
         'SolidWorks' { @('SOLIDWORKS Corp\SOLIDWORKS*\SLDWORKS.exe', 'SOLIDWORKS*\SLDWORKS.exe') }
         'Blender' { @('Blender Foundation\Blender*\blender.exe', 'Blender*\blender.exe') }
         'LCEDA Pro' { @('LCEDA*\lceda-pro.exe', 'LCEDA*\lceda.exe', 'EasyEDA*\lceda-pro.exe') }
+        'Photoshop' { @('Adobe\Adobe Photoshop*\Photoshop.exe') }
+        'Premiere Pro' { @('Adobe\Adobe Premiere Pro*\Adobe Premiere Pro.exe') }
     }
     foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
         foreach ($prefix in @('', 'Program Files', 'Program Files (x86)')) {
@@ -113,12 +115,13 @@ function Detect-Exe([string]$Name) {
 }
 
 try {
-    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro')) { throw 'Application must be SolidWorks, KiCad, Blender or LCEDA Pro.' }
+    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro', 'Photoshop', 'Premiere Pro')) { throw 'Unsupported application.' }
     if ($Action -notin @('Status', 'Install', 'Remove')) { throw 'Action must be Status, Install or Remove.' }
+    if (!$PayloadDir) { $PayloadDir = $PSScriptRoot }
     $PayloadDir = [IO.Path]::GetFullPath($PayloadDir)
     $lm = Open-Base 'LocalMachine'
     $cu = Open-Base 'CurrentUser'
-    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } }
+    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } 'Photoshop' { 'Photoshop.exe' } 'Premiere Pro' { 'Adobe Premiere Pro.exe' } }
     $userVersion = ''
     if ($Application -eq 'Blender' -and $Target -and (Test-Path -LiteralPath $Target -PathType Container)) {
         $full = [IO.Path]::GetFullPath($Target).TrimEnd('\')
@@ -324,6 +327,74 @@ try {
         'LCEDA Pro' {
             $result.installed = $true
             $result.message = if ($result.detected) { 'LCEDA Pro extension is available in the Orbi installation. Import it from Extension Manager.' } else { 'LCEDA Pro was not detected. The extension can still be imported manually.' }
+        }
+        { $_ -in 'Photoshop', 'Premiere Pro' } {
+            $pluginId = if ($Application -eq 'Photoshop') { 'com.orbi.photoshop.navigation' } else { 'com.orbi.premiere.navigation' }
+            $packageName = if ($Application -eq 'Photoshop') { 'Orbi-Photoshop.ccx' } else { 'Orbi-Premiere-Pro.ccx' }
+            $minimum = if ($Application -eq 'Photoshop') { [version]'25.0.0' } else { [version]'25.6.0' }
+            $version = if ($exe) {
+                $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+                [version]::new($info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart)
+            }
+            $result.compatible = [bool]($version -and $version -ge $minimum)
+            $pluginRoot = if ($Application -eq 'Photoshop') {
+                if ($exe) { Join-Path (Split-Path $exe) "Plug-ins\$pluginId" }
+            } else {
+                Join-Path $env:APPDATA "Adobe\UXP\Plugins\External\$($pluginId)_1.0.0"
+            }
+            $files = @('manifest.json', 'index.html', 'index.js')
+            $owned = $false
+            if ($pluginRoot -and (Test-Path -LiteralPath $pluginRoot)) {
+                $folder = Get-Item -LiteralPath $pluginRoot -Force
+                if ($folder.PSIsContainer -and !($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    $manifestPath = Join-Path $pluginRoot 'manifest.json'
+                    $unexpected = @(Get-ChildItem -LiteralPath $pluginRoot -Force | Where-Object {
+                        $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -notin $files
+                    })
+                    if (!$unexpected.Count -and (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+                        $owned = (Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).id -ceq $pluginId
+                    }
+                }
+                if (!$owned -and $Action -ne 'Status') { throw 'Adobe plugin folder ownership could not be verified.' }
+            }
+            if ($Action -eq 'Install') {
+                if (!$result.compatible) { throw "Adobe host requires version $minimum or later." }
+                $package = Join-Path $PayloadDir "plugins\adobe\$packageName"
+                if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw 'Adobe plugin payload is missing.' }
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $archive = [IO.Compression.ZipFile]::OpenRead($package)
+                $contents = @{}
+                try {
+                    foreach ($file in $files) {
+                        $entry = $archive.GetEntry($file)
+                        if (!$entry -or $entry.Length -gt 4MB) { throw 'Invalid Adobe plugin package entry.' }
+                        $reader = [IO.StreamReader]::new($entry.Open())
+                        try { $contents[$file] = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                    }
+                } finally { $archive.Dispose() }
+                $manifest = $contents['manifest.json'] | ConvertFrom-Json
+                if ($manifest.id -cne $pluginId -or [version]$manifest.host.minVersion -ne $minimum) {
+                    throw 'Invalid Adobe plugin manifest.'
+                }
+                New-Item -ItemType Directory -Path $pluginRoot -Force | Out-Null
+                foreach ($file in $files) {
+                    [IO.File]::WriteAllText((Join-Path $pluginRoot $file), $contents[$file])
+                }
+                $owned = $true
+            } elseif ($Action -eq 'Remove' -and $owned) {
+                foreach ($file in $files) {
+                    $path = Join-Path $pluginRoot $file
+                    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
+                }
+                [IO.Directory]::Delete($pluginRoot)
+                $owned = $false
+            }
+            $result.installed = $owned -and (Test-Path -LiteralPath (Join-Path $pluginRoot 'index.js') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $pluginRoot 'index.html') -PathType Leaf)
+            $result.message = if ($version -and !$result.compatible) { "Adobe host version $version requires an update to $minimum or later." }
+                elseif ($result.installed) { 'Adobe plugin files deployed. Restart the application to load Orbi Navigation.' }
+                elseif ($Action -eq 'Remove') { 'Orbi Adobe plugin removed.' }
+                else { 'Orbi Adobe plugin files are not installed.' }
         }
     }
     $code = 0

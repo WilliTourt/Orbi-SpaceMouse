@@ -49,6 +49,7 @@ public:
     void enableTray();
     void restoreWindow();
     Q_INVOKABLE void setLcedaBridgeEnabled(bool enabled);
+    bool lcedaBridgeEnabled() const;
 
     // 供无头截图 / 自动化使用
     Q_INVOKABLE void switchToPage(int index) { goTo(index); }

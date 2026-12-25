@@ -36,8 +36,13 @@ public:
         m_icon = new QLabel;
         const QString iconName = application == "SolidWorks" ? "solidworks"
             : application == "KiCad" ? "kicad" : application == "Blender" ? "blender"
-            : application == "Bambu Studio" ? "bambu-studio" : "lceda";
-        m_icon->setPixmap(QIcon(":/art/" + iconName + ".png").pixmap(22, 22));
+            : application == "Bambu Studio" ? "bambu-studio"
+            : application == "WebSocket 桥接" ? "settings"
+            : application == "Photoshop" ? "photoshop"
+            : application == "Premiere Pro" ? "premiere" : "lceda";
+        const bool adobe = application == "Photoshop" || application == "Premiere Pro";
+        m_icon->setPixmap(QIcon(":/art/" + iconName +
+            (adobe || application == "WebSocket 桥接" ? ".svg" : ".png")).pixmap(22, 22));
         m_icon->setFixedSize(24, 24);
         m_title = new QLabel(application);
         m_title->setObjectName("ActionTitle");
@@ -60,11 +65,12 @@ public:
             layout->addWidget(hint);
             return;
         }
-        if (application == "LCEDA Pro") {
+        if (application == "WebSocket 桥接") {
             auto* bridgeToggle = new AnimatedCheckBox;
-            bridgeToggle->setAccessibleName("LCEDA Pro 扩展桥接");
-            bridgeToggle->setChecked(QSettings().value("integrations/lceda/bridgeEnabled", false).toBool());
-            bridgeToggle->setToolTip("开启 LCEDA Pro 扩展的本机 WebSocket 连接。");
+            bridgeToggle->setAccessibleName("Orbi 本机 WebSocket 桥接");
+            bridgeToggle->setChecked(QSettings().value("integrations/websocket/enabled",
+                QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool());
+            bridgeToggle->setToolTip("为 LCEDA Pro、Photoshop 和 Premiere Pro 扩展提供本机六轴数据通道。");
             heading->addWidget(bridgeToggle);
             const auto updateStatus = [this](bool enabled) {
                 m_status->setText(enabled ? "桥接已开启" : "桥接已关闭");
@@ -79,7 +85,22 @@ public:
                     studio->setLcedaBridgeEnabled(enabled);
                 updateStatus(enabled);
             });
-            auto* hint = new QLabel("请在 LCEDA Pro 的扩展管理器中启用 Orbi 3D Mouse，并允许外部交互。");
+            auto* hint = new QLabel("供 LCEDA Pro、Photoshop 和 Premiere Pro 的 Orbi 扩展共用。关闭后这些扩展将无法接收设备输入。");
+            hint->setWordWrap(true);
+            layout->addWidget(hint);
+            return;
+        }
+        if (adobe) {
+            auto* hint = new QLabel("安装后重启 Adobe 软件，打开 Orbi Navigation，并开启 Studio 的 WebSocket 桥接。");
+            hint->setWordWrap(true);
+            layout->addWidget(hint);
+        }
+        if (application == "LCEDA Pro") {
+            const bool bridge = QSettings().value("integrations/websocket/enabled",
+                QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool();
+            m_status->setText(bridge ? "通道已开启" : "等待 WebSocket 通道");
+            m_status->setStyleSheet(bridge ? "font-weight:700;color:#21864a;" : "font-weight:700;color:#a66a00;");
+            auto* hint = new QLabel("在 LCEDA Pro 扩展管理器中启用 Orbi 3D Mouse，并允许外部交互。扩展与 WebSocket 总开关都就绪后即可使用。");
             hint->setWordWrap(true);
             layout->addWidget(hint);
             return;
@@ -151,7 +172,8 @@ private:
             "-Action", action, "-PayloadDir", QDir::toNativeSeparators(payload)};
         if (!target().isEmpty())
             arguments << "-Target" << QDir::toNativeSeparators(target());
-        const bool elevated = action != "Status" && m_application != "Blender" && m_application != "LCEDA Pro";
+        const bool elevated = action != "Status" && m_application != "Blender"
+            && m_application != "LCEDA Pro" && m_application != "Premiere Pro";
         if (elevated) {
             QStringList escaped;
             for (const auto& value : arguments)
@@ -193,24 +215,30 @@ private:
                 }
                 const bool installed = result.value("installed").toBool();
                 const bool detected = result.value("detected").toBool();
-                const QString state = !detected ? "未检测到程序"
+                const bool compatible = result.value("compatible").toBool(true);
+                const QString state = !detected ? "未检测到程序" : !compatible ? "需要更新软件"
                     : installed ? "已安装集成" : "已检测到程序，尚未安装集成";
                 auto path = result.value("programPath").toString();
                 if (path.isEmpty() && result.value("detected").toBool())
                     path = target();
                 const auto message = translatedMessage(result.value("message").toString());
                 m_path = path;
+                const bool bridgeReady = QSettings().value("integrations/websocket/enabled",
+                    QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool();
+                const bool bridgeUser = m_application == "LCEDA Pro" || m_application == "Photoshop" || m_application == "Premiere Pro";
                 const QString pathHint = path.isEmpty() ? "尚未检测到程序位置"
                     : QStringLiteral("程序位置：%1").arg(QDir::toNativeSeparators(path));
                 m_icon->setToolTip(pathHint);
                 m_title->setToolTip(pathHint);
-                m_status->setText(state);
+                m_status->setText(bridgeUser && detected && compatible && installed && !bridgeReady
+                    ? "等待 WebSocket 通道" : state);
                 const bool dark = qApp->property("darkTheme").toBool();
-                const QString color = installed ? (dark ? "#74c69d" : "#21864a")
+                const QString color = bridgeUser && !bridgeReady ? (dark ? "#f0bd60" : "#a66a00")
+                    : installed ? (dark ? "#74c69d" : "#21864a")
                     : detected ? (dark ? "#f0bd60" : "#a66a00")
                     : (dark ? "#f07878" : "#bd3540");
                 m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(color));
-                m_message->setText(!detected && installed
+                m_message->setText(!detected && installed && m_application == "SolidWorks"
                     ? QStringLiteral("检测到 Orbi 的 SolidWorks 注册信息，但没有找到 SolidWorks 主程序。")
                     : message);
                 setEnabled(true);
@@ -248,6 +276,18 @@ private:
             return "LCEDA Pro 扩展已随 Orbi 安装包提供，请在扩展管理器中导入并启用。";
         if (message.contains("LCEDA Pro was not detected"))
             return "未检测到 LCEDA Pro，但仍可手动导入 Orbi 扩展。";
+        if (message.startsWith("Adobe host version "))
+            return m_application == "Premiere Pro"
+                ? "当前 Premiere Pro 版本过低。请使用 25.6 或更新版本。"
+                : "当前 Photoshop 版本过低。请使用 25.0 或更新版本。";
+        if (message.startsWith("Adobe plugin files deployed"))
+            return "Orbi 插件文件已部署。请重启软件，并在插件菜单打开 Orbi Navigation。";
+        if (message.contains("Orbi Adobe plugin removed"))
+            return "Orbi Adobe 插件文件已移除。";
+        if (message.contains("Orbi Adobe plugin files are not installed"))
+            return "Orbi Adobe 插件尚未安装。";
+        if (message.contains("plugin payload is missing"))
+            return "安装包中缺少 Adobe 插件文件，请修复 Orbi Studio 安装。";
         if (message.contains("Blender was not detected"))
             return "未检测到 Blender。请使用「选择程序」指定 blender.exe 或用户版本目录。";
         if (message.contains("KiCad was not detected"))
@@ -290,7 +330,7 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"SolidWorks", "KiCad", "Blender", "LCEDA Pro", "Bambu Studio"})
+    for (const auto& application : {"SolidWorks", "KiCad", "Blender", "WebSocket 桥接", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
     layout->addWidget(cards);
     return page;

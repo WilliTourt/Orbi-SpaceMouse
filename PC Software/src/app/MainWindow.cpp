@@ -730,6 +730,10 @@ MainWindow::MainWindow(QWidget* parent)
 
                 auto request = socket->property("orbiHandshake").toByteArray();
                 request += incoming;
+                if (request.size() > 8192) {
+                    socket->disconnectFromHost();
+                    return;
+                }
                 const int headerEnd = request.indexOf("\r\n\r\n");
                 if (headerEnd < 0) {
                     socket->setProperty("orbiHandshake", request);
@@ -737,6 +741,22 @@ MainWindow::MainWindow(QWidget* parent)
                 }
 
                 const auto headers = request.left(headerEnd + 2);
+                // Photoshop UXP can also read the latest report over loopback HTTP.
+                if (headers.startsWith("GET /photoshop ")) {
+                    const auto foreground = m_watcher.query();
+                    const bool active = foreground.valid && foreground.exeName == "photoshop.exe";
+                    QJsonArray axes;
+                    for (float axis : m_axisOut)
+                        axes.append(m_connected && active ? axis : 0.0f);
+                    const auto body = QJsonDocument(QJsonObject{
+                        {"connected", m_connected}, {"active", active}, {"axis", axes}
+                    }).toJson(QJsonDocument::Compact);
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                  "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: "
+                                  + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                    return;
+                }
                 const int keyStart = headers.toLower().indexOf("sec-websocket-key:");
                 if (!headers.startsWith("GET /eda ") || keyStart < 0) {
                     socket->disconnectFromHost();
@@ -771,7 +791,8 @@ MainWindow::MainWindow(QWidget* parent)
             });
         }
     });
-    if (QSettings().value("integrations/lceda/bridgeEnabled", false).toBool())
+    if (QSettings().value("integrations/websocket/enabled",
+                          QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool())
         m_lcedaBridge->listen(QHostAddress::LocalHost, 29470);
     auto* lcedaPushTimer = new QTimer(this);
     connect(lcedaPushTimer, &QTimer::timeout, this, [this] {
@@ -813,7 +834,7 @@ QByteArray MainWindow::lcedaStateFrame() const
 
 void MainWindow::setLcedaBridgeEnabled(bool enabled)
 {
-    QSettings().setValue("integrations/lceda/bridgeEnabled", enabled);
+    QSettings().setValue("integrations/websocket/enabled", enabled);
     m_lastAppCheck = 0;
     if (!m_lcedaBridge)
         return;
@@ -827,6 +848,11 @@ void MainWindow::setLcedaBridgeEnabled(bool enabled)
     const auto clients = m_lcedaClients;
     for (auto* client : clients)
         client->disconnectFromHost();
+}
+
+bool MainWindow::lcedaBridgeEnabled() const
+{
+    return m_lcedaBridge && m_lcedaBridge->isListening();
 }
 
 MainWindow::~MainWindow()
@@ -1358,7 +1384,7 @@ QWidget* MainWindow::buildTopBar()
     });
     auto* group=new QButtonGroup(this);
     const auto& names = profileNames();
-    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda"};
+    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere"};
     for(int i=0;i<names.size();++i){
         auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
@@ -1367,7 +1393,7 @@ QWidget* MainWindow::buildTopBar()
         button->setToolTip(i == bambuProfile
             ? QStringLiteral("在视图空白处按住左键并倾斜摇杆以旋转，按住中键并推杆以平移。松开中键后用 Z 轴缩放。")
             : names[i]);
-        if(i)button->setIcon(QIcon(":/art/"+icons[i]+".png"));
+        if(i)button->setIcon(QIcon(":/art/"+icons[i]+(i>=6 ? ".svg" : ".png")));
         else button->setText("通用");
         button->setIconSize(QSize(23,23));
         button->setMinimumSize(44,38);

@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 5,
+  "id": "com.orbi.photoshop.navigation",
+  "name": "Orbi Photoshop Navigation",
+  "version": "1.0.13",
+  "main": "index.html",
+  "host": { "app": "PS", "minVersion": "25.0.0" },
+  "entrypoints": [
+    { "type": "panel", "id": "orbiPanel", "label": { "default": "Orbi Navigation" }, "minimumSize": { "width": 230, "height": 150 }, "maximumSize": { "width": 2000, "height": 2000 }, "preferredDockedSize": { "width": 280, "height": 180 }, "preferredFloatingSize": { "width": 300, "height": 180 } },
+    { "type": "command", "id": "enableNavigation", "label": { "default": "启用导航" } },
+    { "type": "command", "id": "disableNavigation", "label": { "default": "停用导航" } }
+  ],
+  "requiredPermissions": {
+    "network": { "domains": ["http://localhost:29470"] }
+  }
+}
