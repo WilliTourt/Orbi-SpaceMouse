@@ -42,7 +42,7 @@ public:
             : application == "Premiere Pro" ? "premiere" : "lceda";
         const bool adobe = application == "Photoshop" || application == "Premiere Pro";
         m_icon->setPixmap(QIcon(":/art/" + iconName +
-            (adobe || application == "WebSocket 桥接" ? ".svg" : ".png")).pixmap(22, 22));
+            (application == "WebSocket 桥接" ? ".svg" : ".png")).pixmap(22, 22));
         m_icon->setFixedSize(24, 24);
         m_title = new QLabel(application);
         m_title->setObjectName("ActionTitle");
@@ -91,7 +91,7 @@ public:
             return;
         }
         if (adobe) {
-            auto* hint = new QLabel("安装后重启 Adobe 软件，打开 Orbi Navigation，并开启 Studio 的 WebSocket 桥接。");
+            auto* hint = new QLabel("请保持 Studio 的 WebSocket 桥接开启。");
             hint->setWordWrap(true);
             layout->addWidget(hint);
         }
@@ -281,7 +281,7 @@ private:
                 ? "当前 Premiere Pro 版本过低。请使用 25.6 或更新版本。"
                 : "当前 Photoshop 版本过低。请使用 25.0 或更新版本。";
         if (message.startsWith("Adobe plugin files deployed"))
-            return "Orbi 插件文件已部署。请重启软件，并在插件菜单打开 Orbi Navigation。";
+            return "Orbi 插件已部署。请在插件（UXP 增效工具）菜单打开 Orbi Navigation。";
         if (message.contains("Orbi Adobe plugin removed"))
             return "Orbi Adobe 插件文件已移除。";
         if (message.contains("Orbi Adobe plugin files are not installed"))
@@ -330,7 +330,7 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"SolidWorks", "KiCad", "Blender", "WebSocket 桥接", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
+    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
     layout->addWidget(cards);
     return page;

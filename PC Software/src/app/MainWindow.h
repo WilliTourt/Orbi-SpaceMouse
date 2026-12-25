@@ -88,7 +88,9 @@ private:
     static constexpr int bambuProfile = 4;
     bool m_bambuInForeground = false;
     static constexpr int lcedaProfile = 5;
-    static constexpr int profileCount = lcedaProfile + 1;
+    static constexpr int photoshopProfile = 6;
+    static constexpr int premiereProfile = 7;
+    static constexpr int profileCount = premiereProfile + 1;
     int m_assign[profileCount][2] = {};
     int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
     orbi::core::AxisSettings m_settings[profileCount];

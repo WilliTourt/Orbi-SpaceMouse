@@ -79,6 +79,7 @@
 #include <string>
 
 #include <windows.h>
+#include "output/InputSimulator.h"
 #include <dwmapi.h>
 
 using namespace orbi::theme;
@@ -510,7 +511,8 @@ const QStringList& actionNames() {
     return names;
 }
 const QStringList& profileNames() {
-    static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio","LCEDA Pro"};
+    static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio","LCEDA Pro",
+                                    "Photoshop","Premiere Pro"};
     return names;
 }
 oc::KeyStroke shortcutStroke(QKeyCombination chord){
@@ -741,10 +743,55 @@ MainWindow::MainWindow(QWidget* parent)
                 }
 
                 const auto headers = request.left(headerEnd + 2);
-                // Photoshop UXP can also read the latest report over loopback HTTP.
-                if (headers.startsWith("GET /photoshop ")) {
+                if (headers.startsWith("POST /premiere/view/")) {
+                    auto route = headers.split(' ').value(1);
+                    int steps = 1;
+                    if (route.endsWith("/2") || route.endsWith("/3") || route.endsWith("/4")) {
+                        steps = route.back() - '0';
+                        route.chop(2);
+                    }
+                    const bool zoom = route == "/premiere/view/zoom-in" ||
+                                      route == "/premiere/view/zoom-out";
+                    const bool scroll = route == "/premiere/view/up" ||
+                                        route == "/premiere/view/down";
+                    const bool horizontal = route == "/premiere/view/left" ||
+                                            route == "/premiere/view/right";
                     const auto foreground = m_watcher.query();
-                    const bool active = foreground.valid && foreground.exeName == "photoshop.exe";
+                    POINT cursor{};
+                    const bool canNavigate = (zoom || scroll || horizontal) && m_connected &&
+                        headers.toLower().contains("\r\nx-orbi-navigation: premiere\r\n") &&
+                        foreground.valid && foreground.exeName == "adobe premiere pro.exe" &&
+                        GetCursorPos(&cursor) &&
+                        GetAncestor(WindowFromPoint(cursor), GA_ROOT) == GetForegroundWindow() &&
+                        !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
+                        !(GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+                        !(GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
+                        !oc::InputSimulator::isButtonDown(oc::BtnLeft) &&
+                        !oc::InputSimulator::isButtonDown(oc::BtnRight) &&
+                        !oc::InputSimulator::isButtonDown(oc::BtnMiddle);
+                    if (canNavigate) {
+                        const int delta = route.endsWith("/up") || route.endsWith("/zoom-in") ||
+                                          route.endsWith("/left") ? 120 : -120;
+                        const auto modifier = zoom ? oc::ModAlt : oc::ModCtrl;
+                        if (horizontal) {
+                            oc::InputSimulator::wheel(delta);
+                        } else if (oc::InputSimulator::modifierDown(modifier)) {
+                            for (int step = 0; step < (zoom ? steps : 1); ++step)
+                                oc::InputSimulator::wheel(delta);
+                            oc::InputSimulator::modifierUp(modifier);
+                        }
+                    }
+                    socket->write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    socket->disconnectFromHost();
+                    return;
+                }
+                const bool photoshop = headers.startsWith("GET /photoshop ");
+                const bool premiere = headers.startsWith("GET /premiere ");
+                if (photoshop || premiere) {
+                    const auto foreground = m_watcher.query();
+                    const int profile = photoshop ? photoshopProfile : premiereProfile;
+                    const bool active = m_activeProfile == profile && foreground.valid && foreground.exeName ==
+                        (photoshop ? "photoshop.exe" : "adobe premiere pro.exe");
                     QJsonArray axes;
                     for (float axis : m_axisOut)
                         axes.append(m_connected && active ? axis : 0.0f);
@@ -1080,8 +1127,10 @@ void MainWindow::onTick()
                 matchExe = QStringLiteral("lceda-pro.exe");
             const bool isLceda = matchExe == "lceda-pro.exe" || matchExe == "lceda.exe" ||
                                  matchExe == "easyeda.exe";
+            const bool isPhotoshop = exe == "photoshop.exe";
+            const bool isPremiere = exe == "adobe premiere pro.exe";
             // The extension drives the view while the bridge is listening.
-            const AppProfile* matched = isLceda && m_lcedaBridge->isListening()
+            const AppProfile* matched = (isLceda || isPhotoshop || isPremiere) && lcedaBridgeEnabled()
                 ? nullptr : m_apps.match(matchExe, title);
 
             const QString key = exe + QLatin1Char('|') + title;
@@ -1098,6 +1147,8 @@ void MainWindow::onTick()
                                exe == QStringLiteral("eeschema.exe") ? 3
                              : exe == QStringLiteral("bambu-studio.exe") ? bambuProfile
                              : isLceda ? lcedaProfile
+                             : isPhotoshop ? photoshopProfile
+                             : isPremiere ? premiereProfile
                              : 0;
             if (active != m_activeProfile || (!matched && !m_currentApp.isEmpty())) {
                 m_currentApp.clear();
@@ -1360,7 +1411,7 @@ QWidget* MainWindow::buildTopBar()
     h->addWidget(headerSpace,1);
     m_profiles=new QWidget;
     auto* apps=new QHBoxLayout(m_profiles);
-    apps->setSpacing(10);
+    apps->setSpacing(4);
     auto* mouseOutput = new QWidget(m_profiles);
     mouseOutput->setObjectName("MouseOutputControl");
     auto* mouseOutputLayout = new QHBoxLayout(mouseOutput);
@@ -1393,7 +1444,7 @@ QWidget* MainWindow::buildTopBar()
         button->setToolTip(i == bambuProfile
             ? QStringLiteral("在视图空白处按住左键并倾斜摇杆以旋转，按住中键并推杆以平移。松开中键后用 Z 轴缩放。")
             : names[i]);
-        if(i)button->setIcon(QIcon(":/art/"+icons[i]+(i>=6 ? ".svg" : ".png")));
+        if(i)button->setIcon(QIcon(":/art/"+icons[i]+".png"));
         else button->setText("通用");
         button->setIconSize(QSize(23,23));
         button->setMinimumSize(44,38);

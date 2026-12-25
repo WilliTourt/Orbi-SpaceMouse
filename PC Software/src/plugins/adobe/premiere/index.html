@@ -1,6 +1,33 @@
-<!doctype html><html><head><meta charset="utf-8"><style>body{font:13px Arial,sans-serif;padding:12px;color:#ddd;background:#292929}button,input{margin:6px 0}label{display:block;margin-top:12px}#status{margin:12px 0;color:#9ad}</style></head><body>
-<h3>Orbi Premiere Navigation</h3><div id="status">正在连接 Studio…</div><button id="toggle">启用导航</button>
-<label>播放头速度（帧/秒） <input id="speed" type="range" min="1" max="120" value="30"></label>
-<label>时间线横移 <input id="pan" type="range" min="1" max="20" value="5"></label>
-<label>时间线缩放 <input id="zoom" type="range" min="1" max="20" value="5"></label>
-<script src="index.js"></script></body></html>
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <style>
+    html, body {
+      margin: 0;
+      background-color: var(--uxp-host-background-color);
+      color: var(--uxp-host-text-color);
+    }
+    main { padding: 16px; }
+    sp-slider { display: block; width: 100%; margin-bottom: 12px; }
+    #status { display: block; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <sp-checkbox id="horizontal-x">X 横移时间线</sp-checkbox>
+    <sp-slider id="speed" min="6" max="600" step="1" value="180">
+      <sp-label slot="label">播放头速度（帧/秒）</sp-label>
+    </sp-slider>
+    <sp-slider id="zoom-speed" min="25" max="200" step="5" value="100">
+      <sp-label slot="label">Z 缩放速度（%）</sp-label>
+    </sp-slider>
+    <sp-checkbox id="reverse-x">反向 X</sp-checkbox>
+    <sp-checkbox id="reverse-y">反向 Y</sp-checkbox>
+    <sp-checkbox id="reverse-z">反向 Z</sp-checkbox>
+    <sp-body size="S">X 默认移动播放头。横移、Y 滚动轨道和 Z 缩放时，请将指针放在时间线剪辑区域。</sp-body>
+    <sp-body id="status" size="S" role="status"></sp-body>
+  </main>
+  <script src="index.js"></script>
+</body>
+</html>
