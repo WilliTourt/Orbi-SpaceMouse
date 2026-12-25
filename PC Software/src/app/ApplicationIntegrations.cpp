@@ -39,10 +39,12 @@ public:
             : application == "Bambu Studio" ? "bambu-studio"
             : application == "WebSocket 桥接" ? "settings"
             : application == "Photoshop" ? "photoshop"
-            : application == "Premiere Pro" ? "premiere" : "lceda";
+            : application == "Premiere Pro" ? "premiere"
+            : application == "Fusion" ? "fusion" : "lceda";
         const bool adobe = application == "Photoshop" || application == "Premiere Pro";
-        m_icon->setPixmap(QIcon(":/art/" + iconName +
-            (application == "WebSocket 桥接" ? ".svg" : ".png")).pixmap(22, 22));
+        const QString iconExtension = application == "WebSocket 桥接" ? ".svg"
+            : application == "Fusion" ? ".ico" : ".png";
+        m_icon->setPixmap(QIcon(":/art/" + iconName + iconExtension).pixmap(22, 22));
         m_icon->setFixedSize(24, 24);
         m_title = new QLabel(application);
         m_title->setObjectName("ActionTitle");
@@ -233,8 +235,9 @@ private:
                 m_status->setText(bridgeUser && detected && compatible && installed && !bridgeReady
                     ? "等待 WebSocket 通道" : state);
                 const bool dark = qApp->property("darkTheme").toBool();
-                const QString color = bridgeUser && !bridgeReady ? (dark ? "#f0bd60" : "#a66a00")
-                    : installed ? (dark ? "#74c69d" : "#21864a")
+                const bool ready = detected && compatible && installed;
+                const QString color = bridgeUser && ready && !bridgeReady ? (dark ? "#f0bd60" : "#a66a00")
+                    : ready ? (dark ? "#74c69d" : "#21864a")
                     : detected ? (dark ? "#f0bd60" : "#a66a00")
                     : (dark ? "#f07878" : "#bd3540");
                 m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(color));
@@ -282,6 +285,16 @@ private:
                 : "当前 Photoshop 版本过低。请使用 25.0 或更新版本。";
         if (message.startsWith("Adobe plugin files deployed"))
             return "Orbi 插件已部署。请在插件（UXP 增效工具）菜单打开 Orbi Navigation。";
+        if (message.startsWith("Orbi Fusion add-in files are installed"))
+            return "Orbi Fusion 插件文件已安装。重启 Fusion 后，在「脚本和附加模块」中启用 Orbi Navigation。";
+        if (message == "Orbi Fusion add-in removed.")
+            return "Orbi Fusion 插件已移除。";
+        if (message == "Orbi Fusion add-in files are not installed.")
+            return "Orbi Fusion 插件尚未安装。";
+        if (message.contains("Fusion was not detected"))
+            return "未检测到 Autodesk Fusion。请使用「选择程序」指定 Fusion.exe 或安装目录。";
+        if (message.contains("Fusion add-in payload is missing"))
+            return "安装包中缺少 Fusion 插件文件，请修复 Orbi Studio 安装。";
         if (message.contains("Orbi Adobe plugin removed"))
             return "Orbi Adobe 插件文件已移除。";
         if (message.contains("Orbi Adobe plugin files are not installed"))
@@ -330,7 +343,7 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
+    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "KiCad", "Blender", "Fusion", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
     layout->addWidget(cards);
     return page;

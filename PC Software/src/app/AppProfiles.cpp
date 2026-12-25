@@ -138,6 +138,25 @@ const char* kPremiere = R"json({
   ]
 })json";
 
+const char* kFusion = R"json({
+  "schema": 1,
+  "id": "fusion",
+  "name": "Autodesk Fusion",
+  "exe": ["Fusion360.exe", "FusionLauncher.exe", "Fusion.exe"],
+  "dragSpeed": 900,
+  "wheelSteps": 6,
+  "recycleRadius": 260,
+  "feel": { "deadzone": 0.03, "curve": 1.15, "smooth": 0.20 },
+  "axes": [
+    { "kind": "drag", "button": "middle", "dir": "x", "gain": 1.0 },
+    { "kind": "drag", "button": "middle", "dir": "y", "gain": 1.0 },
+    { "kind": "wheel", "gain": 1.0 },
+    { "kind": "drag", "button": "middle", "dir": "y", "gain": 1.0, "modifiers": "shift" },
+    { "kind": "drag", "button": "middle", "dir": "x", "gain": 1.0, "modifiers": "shift" },
+    { "kind": "none" }
+  ]
+})json";
+
 const BuiltinFile kBuiltins[] = {
     { "kicad-3d.json", kKicad3D },
     { "kicad-2d.json", kKicad2D },
@@ -145,6 +164,7 @@ const BuiltinFile kBuiltins[] = {
     { "lceda-pro-3d.json", kLceda },
     { "photoshop.json", kPhotoshop },
     { "premiere.json", kPremiere },
+    { "fusion.json", kFusion },
 };
 
 }  // namespace

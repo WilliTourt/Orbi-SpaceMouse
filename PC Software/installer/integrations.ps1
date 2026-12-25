@@ -94,6 +94,14 @@ function Detect-Exe([string]$Name) {
             } finally { $u.Dispose() }
         }
     }
+    if ($Application -eq 'Fusion') {
+        $fusionRoot = Join-Path $env:LOCALAPPDATA 'Autodesk\webdeploy\production'
+        $fusionExecutable = Get-ChildItem -LiteralPath $fusionRoot -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName 'Fusion360.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+        if ($fusionExecutable) { return [IO.Path]::GetFullPath($fusionExecutable) }
+    }
     $patterns = switch ($Application) {
         'KiCad' { @('KiCad\*\bin\kicad.exe', 'KiCad\bin\kicad.exe') }
         'SolidWorks' { @('SOLIDWORKS Corp\SOLIDWORKS*\SLDWORKS.exe', 'SOLIDWORKS*\SLDWORKS.exe') }
@@ -101,6 +109,7 @@ function Detect-Exe([string]$Name) {
         'LCEDA Pro' { @('LCEDA*\lceda-pro.exe', 'LCEDA*\lceda.exe', 'EasyEDA*\lceda-pro.exe') }
         'Photoshop' { @('Adobe\Adobe Photoshop*\Photoshop.exe') }
         'Premiere Pro' { @('Adobe\Adobe Premiere Pro*\Adobe Premiere Pro.exe') }
+        'Fusion' { @('Autodesk\webdeploy\production\*\Fusion360.exe', 'Autodesk\webdeploy\production\*\Fusion\Fusion.exe', 'Autodesk\webdeploy\production\*\FusionLauncher.exe') }
     }
     foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
         foreach ($prefix in @('', 'Program Files', 'Program Files (x86)')) {
@@ -115,13 +124,13 @@ function Detect-Exe([string]$Name) {
 }
 
 try {
-    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro', 'Photoshop', 'Premiere Pro')) { throw 'Unsupported application.' }
+    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro', 'Photoshop', 'Premiere Pro', 'Fusion')) { throw 'Unsupported application.' }
     if ($Action -notin @('Status', 'Install', 'Remove')) { throw 'Action must be Status, Install or Remove.' }
     if (!$PayloadDir) { $PayloadDir = $PSScriptRoot }
     $PayloadDir = [IO.Path]::GetFullPath($PayloadDir)
     $lm = Open-Base 'LocalMachine'
     $cu = Open-Base 'CurrentUser'
-    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } 'Photoshop' { 'Photoshop.exe' } 'Premiere Pro' { 'Adobe Premiere Pro.exe' } }
+    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } 'Photoshop' { 'Photoshop.exe' } 'Premiere Pro' { 'Adobe Premiere Pro.exe' } 'Fusion' { 'Fusion360.exe' } }
     $userVersion = ''
     if ($Application -eq 'Blender' -and $Target -and (Test-Path -LiteralPath $Target -PathType Container)) {
         $full = [IO.Path]::GetFullPath($Target).TrimEnd('\')
@@ -395,6 +404,54 @@ try {
                 elseif ($result.installed) { 'Adobe plugin files deployed. Restart the application to load Orbi Navigation.' }
                 elseif ($Action -eq 'Remove') { 'Orbi Adobe plugin removed.' }
                 else { 'Orbi Adobe plugin files are not installed.' }
+        }
+        'Fusion' {
+            $addon = Join-Path $env:APPDATA 'Autodesk\Autodesk Fusion 360\API\AddIns\OrbiNavigation'
+            $source = Join-Path $PayloadDir 'plugins\fusion'
+            $files = @('OrbiNavigation.py', 'OrbiNavigation.manifest')
+            $legacy = Join-Path $env:APPDATA 'Autodesk\Autodesk Fusion 360\API\AddIns\OrbiFusion'
+            if ($Action -ne 'Status' -and (Test-Path -LiteralPath $legacy -PathType Container)) {
+                $legacyFiles = @(Get-ChildItem -LiteralPath $legacy -Force)
+                if ($legacyFiles.Count -eq 2 -and
+                    (Test-Path -LiteralPath (Join-Path $legacy 'OrbiFusion.py') -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $legacy 'OrbiFusion.manifest') -PathType Leaf) -and
+                    ((Get-Content -LiteralPath (Join-Path $legacy 'OrbiFusion.manifest') -Raw) -match '"id"\s*:\s*"com\.orbi\.fusion\.navigation"')) {
+                    Remove-Item -LiteralPath $legacy -Recurse -Force
+                } else {
+                    throw 'Legacy Fusion add-in folder ownership could not be verified.'
+                }
+            }
+            $owned = $false
+            $manifestPath = Join-Path $addon 'OrbiNavigation.manifest'
+            $legacyPython = Join-Path $addon 'OrbiFusion.py'
+            if ($Action -eq 'Install' -and (Test-Path -LiteralPath $legacyPython -PathType Leaf) -and
+                (Test-Path -LiteralPath $manifestPath -PathType Leaf) -and
+                ((Get-Content -LiteralPath $manifestPath -Raw) -match '"id"\s*:\s*"com\.orbi\.fusion\.navigation"')) {
+                Remove-Item -LiteralPath $legacyPython -Force
+            }
+            if (Test-Path -LiteralPath $addon -PathType Container) {
+                $children = @(Get-ChildItem -LiteralPath $addon -Force)
+                $owned = !( @($children | Where-Object { $_.PSIsContainer -or $_.Name -notin $files }).Count ) -and
+                    (Test-Path -LiteralPath (Join-Path $addon 'OrbiNavigation.manifest') -PathType Leaf) -and
+                    ((Get-Content -LiteralPath (Join-Path $addon 'OrbiNavigation.manifest') -Raw) -match '"id"\s*:\s*"com\.orbi\.fusion\.navigation"')
+                if (!$owned -and $Action -ne 'Status') { throw 'Fusion AddIns folder exists but its ownership could not be verified.' }
+            }
+            if ($Action -eq 'Install') {
+                if (!$exe) { throw 'Fusion was not detected. Select Fusion.exe or its installation directory.' }
+                foreach ($file in $files) {
+                    if (!(Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) { throw 'Fusion add-in payload is missing.' }
+                }
+                New-Item -ItemType Directory -Path $addon -Force | Out-Null
+                foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $addon $file) -Force }
+                $owned = $true
+            } elseif ($Action -eq 'Remove' -and $owned) {
+                foreach ($file in $files) { Remove-Item -LiteralPath (Join-Path $addon $file) -Force }
+                [IO.Directory]::Delete($addon)
+                $owned = $false
+            }
+            $result.installed = $owned -and (Test-Path -LiteralPath (Join-Path $addon 'OrbiNavigation.py') -PathType Leaf)
+            $result.path = $addon
+            $result.message = if ($result.installed) { 'Orbi Fusion add-in files are installed. Restart Fusion and enable Orbi Navigation in Scripts and Add-Ins.' } elseif ($Action -eq 'Remove') { 'Orbi Fusion add-in removed.' } else { 'Orbi Fusion add-in files are not installed.' }
         }
     }
     $code = 0

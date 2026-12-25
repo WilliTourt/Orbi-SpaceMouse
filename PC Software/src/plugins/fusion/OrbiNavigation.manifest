@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "addin",
+  "id": "com.orbi.fusion.navigation",
+  "author": "Orbi",
+  "description": {
+    "": "Navigate the Fusion viewport with the Orbi six-axis controller."
+  },
+  "version": "1.0.1",
+  "runOnStartup": true,
+  "supportedOS": "windows",
+  "editEnabled": true
+}

@@ -512,7 +512,7 @@ const QStringList& actionNames() {
 }
 const QStringList& profileNames() {
     static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio","LCEDA Pro",
-                                    "Photoshop","Premiere Pro"};
+                                    "Photoshop","Premiere Pro","Fusion"};
     return names;
 }
 oc::KeyStroke shortcutStroke(QKeyCombination chord){
@@ -787,11 +787,17 @@ MainWindow::MainWindow(QWidget* parent)
                 }
                 const bool photoshop = headers.startsWith("GET /photoshop ");
                 const bool premiere = headers.startsWith("GET /premiere ");
-                if (photoshop || premiere) {
+                const bool fusion = headers.startsWith("GET /fusion ");
+                if (photoshop || premiere || fusion) {
                     const auto foreground = m_watcher.query();
                     const int profile = photoshop ? photoshopProfile : premiereProfile;
-                    const bool active = m_activeProfile == profile && foreground.valid && foreground.exeName ==
-                        (photoshop ? "photoshop.exe" : "adobe premiere pro.exe");
+                    const bool fusionActive = foreground.valid &&
+                        (foreground.exeName == "fusion360.exe" ||
+                         foreground.exeName == "fusion.exe" ||
+                         foreground.exeName == "fusionlauncher.exe");
+                    const bool active = fusion ? fusionActive
+                        : (m_activeProfile == profile && foreground.valid && foreground.exeName ==
+                           (photoshop ? "photoshop.exe" : "adobe premiere pro.exe"));
                     QJsonArray axes;
                     for (float axis : m_axisOut)
                         axes.append(m_connected && active ? axis : 0.0f);
@@ -1129,6 +1135,8 @@ void MainWindow::onTick()
                                  matchExe == "easyeda.exe";
             const bool isPhotoshop = exe == "photoshop.exe";
             const bool isPremiere = exe == "adobe premiere pro.exe";
+            const bool isFusion = exe == "fusionlauncher.exe" || exe == "fusion.exe";
+            const bool isFusion360 = exe == "fusion360.exe";
             // The extension drives the view while the bridge is listening.
             const AppProfile* matched = (isLceda || isPhotoshop || isPremiere) && lcedaBridgeEnabled()
                 ? nullptr : m_apps.match(matchExe, title);
@@ -1149,6 +1157,7 @@ void MainWindow::onTick()
                              : isLceda ? lcedaProfile
                              : isPhotoshop ? photoshopProfile
                              : isPremiere ? premiereProfile
+                             : isFusion || isFusion360 ? fusionProfile
                              : 0;
             if (active != m_activeProfile || (!matched && !m_currentApp.isEmpty())) {
                 m_currentApp.clear();
@@ -1435,7 +1444,7 @@ QWidget* MainWindow::buildTopBar()
     });
     auto* group=new QButtonGroup(this);
     const auto& names = profileNames();
-    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere"};
+    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere","fusion"};
     for(int i=0;i<names.size();++i){
         auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
@@ -1444,7 +1453,9 @@ QWidget* MainWindow::buildTopBar()
         button->setToolTip(i == bambuProfile
             ? QStringLiteral("在视图空白处按住左键并倾斜摇杆以旋转，按住中键并推杆以平移。松开中键后用 Z 轴缩放。")
             : names[i]);
-        if(i)button->setIcon(QIcon(":/art/"+icons[i]+".png"));
+        if(i)button->setIcon(QIcon(":/art/"+icons[i]+
+            (i==photoshopProfile || i==premiereProfile ? ".png" :
+             i==fusionProfile ? ".ico" : ".png")));
         else button->setText("通用");
         button->setIconSize(QSize(23,23));
         button->setMinimumSize(44,38);
