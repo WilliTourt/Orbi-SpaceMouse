@@ -14,7 +14,7 @@
 
 **可以直接购买成品或零件包：[Bilibili 商品链接](https://mall.bilibili.com/neul-next/detailuniversal/detail.html?page=detailuniversal_detail&itemsId=43149082&loadingShow=1&noTitleBar=1&msource=merchant_share#noReffer=true)**
 
-**复刻成本：** 约 110 RMB （如使用嘉立创 PCB 免费券）
+**复刻成本：** 约 130 RMB （如使用嘉立创 PCB 免费券）
 
 旋钮下方藏有三颗小磁铁，主板上是三颗 TMAG3001 磁传感器。推、拧、倾斜或提起旋钮，磁场随之变化。ESP32-S3 使用LM算法实时求解位姿，把姿态作为标准的 HID 多轴控制器上报。插上 USB-C 作为有线设备，拔掉则 BLE 有效。
 
