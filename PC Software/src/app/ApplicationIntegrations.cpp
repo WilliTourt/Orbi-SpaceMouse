@@ -175,7 +175,8 @@ private:
         if (!target().isEmpty())
             arguments << "-Target" << QDir::toNativeSeparators(target());
         const bool elevated = action != "Status" && m_application != "Blender"
-            && m_application != "LCEDA Pro" && m_application != "Premiere Pro";
+            && m_application != "LCEDA Pro" && m_application != "Premiere Pro"
+            && m_application != "Fusion";
         if (elevated) {
             QStringList escaped;
             for (const auto& value : arguments)
@@ -203,7 +204,7 @@ private:
                     auto message = result.value("message").toString();
                     if (message.isEmpty())
                         message = "操作未完成。请确认已授权，并关闭目标软件后重试。";
-                    finish(message);
+                    finish(m_application == "Fusion" ? translatedMessage(message) : message);
                     return;
                 }
                 if (action != "Status") {
@@ -285,16 +286,18 @@ private:
                 : "当前 Photoshop 版本过低。请使用 25.0 或更新版本。";
         if (message.startsWith("Adobe plugin files deployed"))
             return "Orbi 插件已部署。请在插件（UXP 增效工具）菜单打开 Orbi Navigation。";
-        if (message.startsWith("Orbi Fusion add-in files are installed"))
-            return "Orbi Fusion 插件文件已安装。重启 Fusion 后，在「脚本和附加模块」中启用 Orbi Navigation。";
-        if (message == "Orbi Fusion add-in removed.")
-            return "Orbi Fusion 插件已移除。";
-        if (message == "Orbi Fusion add-in files are not installed.")
-            return "Orbi Fusion 插件尚未安装。";
+        if (message.startsWith("Orbi Fusion navigation DLL is installed"))
+            return "Orbi 原生导航 DLL 已安装。重启 Fusion 后生效。";
+        if (message == "Orbi Fusion navigation DLL removed.")
+            return "Orbi 导航 DLL 已移除。";
+        if (message == "Orbi Fusion navigation DLL is not installed.")
+            return "Orbi 原生导航 DLL 尚未安装。";
         if (message.contains("Fusion was not detected"))
-            return "未检测到 Autodesk Fusion。请使用「选择程序」指定 Fusion.exe 或安装目录。";
-        if (message.contains("Fusion add-in payload is missing"))
-            return "安装包中缺少 Fusion 插件文件，请修复 Orbi Studio 安装。";
+            return "未检测到 Autodesk Fusion。请使用「选择程序」指定 Fusion360.exe。";
+        if (message.contains("Fusion navigation DLL payload"))
+            return "Fusion 导航 DLL 缺失或无效，请修复 Orbi Studio 安装。";
+        if (message.startsWith("Close Fusion"))
+            return "请完全退出 Fusion，再安装或移除导航 DLL。";
         if (message.contains("Orbi Adobe plugin removed"))
             return "Orbi Adobe 插件文件已移除。";
         if (message.contains("Orbi Adobe plugin files are not installed"))
@@ -343,7 +346,7 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "KiCad", "Blender", "Fusion", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
+    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "Fusion", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
     layout->addWidget(cards);
     return page;

@@ -1138,7 +1138,8 @@ void MainWindow::onTick()
             const bool isFusion = exe == "fusionlauncher.exe" || exe == "fusion.exe";
             const bool isFusion360 = exe == "fusion360.exe";
             // The extension drives the view while the bridge is listening.
-            const AppProfile* matched = (isLceda || isPhotoshop || isPremiere) && lcedaBridgeEnabled()
+            const AppProfile* matched = isFusion || isFusion360 ||
+                ((isLceda || isPhotoshop || isPremiere) && lcedaBridgeEnabled())
                 ? nullptr : m_apps.match(matchExe, title);
 
             const QString key = exe + QLatin1Char('|') + title;
@@ -1445,7 +1446,8 @@ QWidget* MainWindow::buildTopBar()
     auto* group=new QButtonGroup(this);
     const auto& names = profileNames();
     const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere","fusion"};
-    for(int i=0;i<names.size();++i){
+    // Display order is independent of the IDs used by saved profiles.
+    for (int i : {0, 1, fusionProfile, 2, 3, bambuProfile, lcedaProfile, photoshopProfile, premiereProfile}) {
         auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
         button->setCheckable(true);

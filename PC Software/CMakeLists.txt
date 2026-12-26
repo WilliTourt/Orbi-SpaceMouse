@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 1.7.0 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.7.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -176,6 +176,25 @@ target_compile_definitions(OrbiNavlib PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
 )
 target_compile_options(OrbiNavlib PRIVATE /utf-8 /W3)
+
+set(FUSION_NAVLIB_DIR src/plugins/fusion/navlib)
+add_library(OrbiFusionNavlib SHARED
+    ${FUSION_NAVLIB_DIR}/OrbiNavLib.cpp
+    ${FUSION_NAVLIB_DIR}/TDxNavLib.def
+)
+set_target_properties(OrbiFusionNavlib PROPERTIES
+    OUTPUT_NAME "TDxNavLib"
+    PREFIX ""
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/fusion"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/fusion"
+    PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/fusion"
+)
+target_include_directories(OrbiFusionNavlib PRIVATE ${FUSION_NAVLIB_DIR} ${FUSION_NAVLIB_DIR}/navlib)
+target_compile_options(OrbiFusionNavlib PRIVATE /utf-8)
+target_link_libraries(OrbiFusionNavlib PRIVATE winmm user32)
+add_dependencies(OrbiStudio OrbiFusionNavlib)
+install(TARGETS OrbiFusionNavlib RUNTIME DESTINATION plugins/fusion)
 
 # 自检工具：不需要 KiCad、不需要真设备
 add_executable(OrbiNavlibTest src/tools/navlibtest/navlibtest.cpp)

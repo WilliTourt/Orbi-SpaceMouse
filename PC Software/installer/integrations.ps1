@@ -57,6 +57,12 @@ function Is-Addon([string]$Directory) {
     return $s -match '(?s)\bbl_info\s*=\s*\{[^}]*["'']name["'']\s*:\s*["'']Orbi 3D Mouse["'']' -and
         $s -match '(?s)\bbl_info\s*=\s*\{[^}]*["'']author["'']\s*:\s*["'']Orbi["'']'
 }
+function Is-FusionNavlib([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $text = [Text.Encoding]::ASCII.GetString($bytes)
+    return $text.StartsWith('MZ') -and $text.Contains('fusion-navlib.log') -and $text.Contains('NlCreate')
+}
 function Find-Exe([string]$Location, [string]$Name) {
     if (!$Location) { return '' }
     $Location = [Environment]::ExpandEnvironmentVariables($Location.Trim('"'))
@@ -99,6 +105,7 @@ function Detect-Exe([string]$Name) {
         $fusionExecutable = Get-ChildItem -LiteralPath $fusionRoot -Directory -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName 'Fusion360.exe' } |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending |
             Select-Object -First 1
         if ($fusionExecutable) { return [IO.Path]::GetFullPath($fusionExecutable) }
     }
@@ -406,52 +413,57 @@ try {
                 else { 'Orbi Adobe plugin files are not installed.' }
         }
         'Fusion' {
-            $addon = Join-Path $env:APPDATA 'Autodesk\Autodesk Fusion 360\API\AddIns\OrbiNavigation'
-            $source = Join-Path $PayloadDir 'plugins\fusion'
-            $files = @('OrbiNavigation.py', 'OrbiNavigation.manifest')
-            $legacy = Join-Path $env:APPDATA 'Autodesk\Autodesk Fusion 360\API\AddIns\OrbiFusion'
-            if ($Action -ne 'Status' -and (Test-Path -LiteralPath $legacy -PathType Container)) {
-                $legacyFiles = @(Get-ChildItem -LiteralPath $legacy -Force)
-                if ($legacyFiles.Count -eq 2 -and
-                    (Test-Path -LiteralPath (Join-Path $legacy 'OrbiFusion.py') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $legacy 'OrbiFusion.manifest') -PathType Leaf) -and
-                    ((Get-Content -LiteralPath (Join-Path $legacy 'OrbiFusion.manifest') -Raw) -match '"id"\s*:\s*"com\.orbi\.fusion\.navigation"')) {
-                    Remove-Item -LiteralPath $legacy -Recurse -Force
-                } else {
-                    throw 'Legacy Fusion add-in folder ownership could not be verified.'
+            if (!$exe) {
+                if ($Action -ne 'Status') { throw 'Fusion was not detected. Select Fusion360.exe.' }
+                $result.message = 'Fusion was not detected. Select Fusion360.exe.'
+                break
+            }
+            $dll = Join-Path (Split-Path -Parent $exe) 'TDxNavLib.dll'
+            $backup = "$dll.orbi-fusion-original"
+            $source = Join-Path $PayloadDir 'plugins\fusion\TDxNavLib.dll'
+            $result.path = $dll
+            $owned = Is-FusionNavlib $dll
+            if ($Action -ne 'Status' -and (Get-Process Fusion360,Fusion -ErrorAction SilentlyContinue)) {
+                throw 'Close Fusion before changing its navigation DLL.'
+            }
+            foreach ($path in @($dll, $backup)) {
+                if ($Action -ne 'Status' -and (Test-Path -LiteralPath $path)) {
+                    $item = Get-Item -LiteralPath $path -Force
+                    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                        throw 'Unexpected Fusion navigation DLL or backup path.'
+                    }
                 }
-            }
-            $owned = $false
-            $manifestPath = Join-Path $addon 'OrbiNavigation.manifest'
-            $legacyPython = Join-Path $addon 'OrbiFusion.py'
-            if ($Action -eq 'Install' -and (Test-Path -LiteralPath $legacyPython -PathType Leaf) -and
-                (Test-Path -LiteralPath $manifestPath -PathType Leaf) -and
-                ((Get-Content -LiteralPath $manifestPath -Raw) -match '"id"\s*:\s*"com\.orbi\.fusion\.navigation"')) {
-                Remove-Item -LiteralPath $legacyPython -Force
-            }
-            if (Test-Path -LiteralPath $addon -PathType Container) {
-                $children = @(Get-ChildItem -LiteralPath $addon -Force)
-                $owned = !( @($children | Where-Object { $_.PSIsContainer -or $_.Name -notin $files }).Count ) -and
-                    (Test-Path -LiteralPath (Join-Path $addon 'OrbiNavigation.manifest') -PathType Leaf) -and
-                    ((Get-Content -LiteralPath (Join-Path $addon 'OrbiNavigation.manifest') -Raw) -match '"id"\s*:\s*"com\.orbi\.fusion\.navigation"')
-                if (!$owned -and $Action -ne 'Status') { throw 'Fusion AddIns folder exists but its ownership could not be verified.' }
             }
             if ($Action -eq 'Install') {
-                if (!$exe) { throw 'Fusion was not detected. Select Fusion.exe or its installation directory.' }
-                foreach ($file in $files) {
-                    if (!(Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) { throw 'Fusion add-in payload is missing.' }
+                if (!(Is-FusionNavlib $source)) { throw 'Fusion navigation DLL payload is missing or invalid.' }
+                if (!$owned -and (Test-Path -LiteralPath $backup)) { throw 'Fusion DLL conflicts with its existing backup.' }
+                $stage = "$dll.orbi-$([guid]::NewGuid().ToString('N')).tmp"
+                try {
+                    Copy-Item -LiteralPath $source -Destination $stage
+                    if (Test-Path -LiteralPath $dll) {
+                        if ($owned) { [IO.File]::Replace($stage, $dll, [NullString]::Value) }
+                        else { [IO.File]::Replace($stage, $dll, $backup) }
+                    } else {
+                        [IO.File]::Move($stage, $dll)
+                    }
+                } finally {
+                    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage }
                 }
-                New-Item -ItemType Directory -Path $addon -Force | Out-Null
-                foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $addon $file) -Force }
                 $owned = $true
-            } elseif ($Action -eq 'Remove' -and $owned) {
-                foreach ($file in $files) { Remove-Item -LiteralPath (Join-Path $addon $file) -Force }
-                [IO.Directory]::Delete($addon)
+            } elseif ($Action -eq 'Remove') {
+                if (!$owned -and (Test-Path -LiteralPath $dll)) { throw 'Fusion DLL ownership could not be verified.' }
+                if (Test-Path -LiteralPath $backup) {
+                    if ($owned) { [IO.File]::Replace($backup, $dll, [NullString]::Value) }
+                    else { [IO.File]::Move($backup, $dll) }
+                } elseif ($owned) {
+                    Remove-Item -LiteralPath $dll
+                }
                 $owned = $false
             }
-            $result.installed = $owned -and (Test-Path -LiteralPath (Join-Path $addon 'OrbiNavigation.py') -PathType Leaf)
-            $result.path = $addon
-            $result.message = if ($result.installed) { 'Orbi Fusion add-in files are installed. Restart Fusion and enable Orbi Navigation in Scripts and Add-Ins.' } elseif ($Action -eq 'Remove') { 'Orbi Fusion add-in removed.' } else { 'Orbi Fusion add-in files are not installed.' }
+            $result.installed = $owned
+            $result.message = if ($owned) { 'Orbi Fusion navigation DLL is installed. Restart Fusion.' }
+                elseif ($Action -eq 'Remove') { 'Orbi Fusion navigation DLL removed.' }
+                else { 'Orbi Fusion navigation DLL is not installed.' }
         }
     }
     $code = 0

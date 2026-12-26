@@ -67,9 +67,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $lcedaSource 'Orbi-LCEDA-Pro.eext') -Destination $lcedaZip -Force
     Copy-Item -LiteralPath $lcedaZip -Destination $lcedaDestination.FullName -Force
     & (Join-Path $PSScriptRoot 'package-adobe.ps1') -OutputDir (Join-Path $stage.FullName 'plugins\adobe')
-    $fusionSource = Join-Path $PSScriptRoot '..\src\plugins\fusion'
-    $fusionDestination = New-Item -ItemType Directory -Force -Path (Join-Path $stage.FullName 'plugins\fusion')
-    Copy-Item -LiteralPath (Join-Path $fusionSource 'OrbiNavigation.py'),(Join-Path $fusionSource 'OrbiNavigation.manifest') -Destination $fusionDestination.FullName -Force
     & $deploy --release --no-translations --no-compiler-runtime (Join-Path $stage.FullName 'OrbiStudio.exe')
     if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
     if (!(Test-Path (Join-Path $stage.FullName 'vcruntime140.dll'))) {
