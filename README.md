@@ -118,7 +118,7 @@ Orbi Studio is the Windows companion software, written in C++ with Qt 6 Widgets 
 - **Axis tuning:** per-axis deadzone, response sensitivity, direction, output range.
 - **Mapping:** turns processed axes and key events into mouse movement, wheel, keystrokes, drags and time-ordered macros.
 - **Per-application profiles:** rules matched on foreground process name and window title; entering an application applies its profile.
-- **Desktop integration (still growing...)**
+- **Desktop integration** · [Supported software in Orbi Studio v1.7.1](SUPPORTED_SOFTWARE.md)
   - **Blender:** the "Orbi 3D Mouse" add-on receives the six processed axes through shared memory.
   - **LCEDA Pro:** an extension connects to OrbiStudio over a local WebSocket bridge and pans, zooms and rotates the schematic, PCB and 3D preview.
   - **SolidWorks:** a dedicated COM add-in.
