@@ -72,6 +72,53 @@
 
 ## Orbi Studio
 
+### v1.8.0 — 2026-12-29
+
+- 主页软件栏重新设计：软件统一为 40×40 纯图标按钮，在「通用」后固定最多 6 个用户自选软件，其余排在右侧并可按住左键拖动或滚动鼠标滚轮横向查看；悬停气泡显示名称，右键菜单可调整固定项。
+  Redesigned the home software bar with uniform 40×40 icon-only buttons: up to six user-pinned apps follow the General button, and the rest sit to the right in a strip that scrolls by dragging or mouse wheel; hover bubbles show names and a right-click menu manages pinned apps.
+- 应用集成页面重做：每个软件使用相同的无边框圆角渐变卡片，左侧为图标和名称，右侧为集成状态，下方为不超过 76 个 ASCII 显示宽度的单行提示（中文按 2 计）；绿色表示可用、黄色表示待安装或待开启通道、红色表示不可用或出错。WebSocket 桥接独立为共享通道条，安装/卸载错误统一显示简短中文提示。
+  Redesigned Application Integrations around one borderless gradient card layout: icon and name on the left, status on the right and a single-line hint of at most 76 ASCII columns below (CJK counted as two). Green means ready, yellow means setup or channel pending and red means unavailable or failed. The WebSocket bridge moved to its own shared-channel strip, and integration errors now use concise Chinese messages.
+- 完善 Siemens NX 2312 适配：同时写入 HKCU 用户环境变量和 `ugii_env.dat`，避免 3DxWare 的环境变量覆盖导致 NX 继续加载原厂插件；改用 NXOpen `View::Concatenate` 在同一帧原子提交旋转、平移和缩放，消除缩放同时旋转时的抖动和残影；旋转轴改为跟随当前视角，并提升默认平移、旋转速度。
+  Improved Siemens NX 2312 support: the integration now writes both HKCU user environment variables and `ugii_env.dat`, so NX no longer keeps loading the vendor add-in when 3DxWare variables exist. View changes now use one atomic NXOpen `View::Concatenate` call per frame, eliminating shaking and ghosting during combined zoom and rotation; rotation follows the current view orientation and default pan/rotation speeds were increased.
+- 修复应用集成安装/卸载的提权执行：子进程结果改为通过临时结果文件回传；CATIA 安装会自动处理占用 Magellan 通道的 3DxWare 服务并记录启动类型供卸载恢复；NX 集成增加环境备份校验与用户环境原值恢复。
+  Fixed elevated integration install/remove on Windows: the child result is now returned through a temporary result file. CATIA setup automatically handles the 3DxWare service occupying the Magellan channel and records its startup type for removal, while NX setup restores both the environment file and the original per-user variables.
+- 安装包发布者与版本资源更新为 `WilliTourt` / `1.8.0.0`，主页软件版本显示为 `1.8.0`。
+  Installer publisher and version resources are now `WilliTourt` / `1.8.0.0`, and the Software version shown in Studio is `1.8.0`.
+
+### v1.7.3 — 2026-12-29
+
+- 新增 Siemens NX 2312 原生插件 `OrbiNX.dll`：在 NX 进程内读取 Orbi 共享内存，直接驱动当前建模视图；集成页提供 NX 环境配置、安装与移除。
+  Added the native `OrbiNX.dll` plugin for Siemens NX 2312: it reads Orbi shared memory inside the NX process and drives the active modeling view directly; the Integrations page configures, installs and removes the NX integration.
+- 清理开发期探针与诊断工具，精简插件文档。
+  Removed development probe/diagnostic tools and condensed plugin documentation.
+
+### v1.7.2 — 2026-12-29
+
+- 新增 CATIA V5-6R2020 (P3) 支持：Orbi Studio 托管本机 Magellan RPC 桥接进程，自动配置 CATEnv，并在安装和移除时备份、恢复环境文件。
+  Added CATIA V5-6R2020 (P3) support: Orbi Studio manages a local Magellan RPC bridge and automatically backs up and restores the CATEnv configuration during install and removal.
+
+### v1.7.1 — 2026-12-27
+
+- 新增 Autodesk Fusion 360 适配：通过原生 navlib 适配层 `TDxNavLib.dll` 读取共享内存并直接驱动视图，取代早期原型插件。
+  Added Autodesk Fusion 360 support: the native navlib shim `TDxNavLib.dll` reads Orbi shared memory and drives the view directly, replacing the early prototype add-in.
+
+### v1.7.0 — 2026-12-25
+
+- 支持 Adobe Photoshop 25.0+ 与 Premiere Pro 25.6+：Photoshop 可连续缩放视图；Premiere Pro 可用六轴移动播放头、滚动轨道和缩放时间轴，并可在插件菜单中启用或停用导航。
+  Added Adobe Photoshop 25.0+ and Premiere Pro 25.6+ support: Photoshop gets continuous view zoom, while Premiere Pro uses the six axes for playhead movement, track scrolling and timeline zoom, with enable/disable commands in its UXP menu.
+- 更新嘉立创 EDA 扩展至 v0.1.24：加载后自动启动导航，自动连接并重连 Orbi Studio，精简连接状态提示。
+  Updated the LCEDA Pro extension to v0.1.24 with auto-start, automatic connection/reconnection to Orbi Studio and more concise connection status.
+
+### v1.6.4 — 2026-12-25
+
+- 加入 Photoshop 导航扩展的初始支持，并为 Photoshop、Premiere Pro 增加应用图标与集成入口。
+  Added initial Photoshop navigation extension support, with application icons and integration entries for Photoshop and Premiere Pro.
+
+### v1.6.3 — 2026-12-24
+
+- 新增固件更新器：检查 GitHub 固件版本、校验 SHA-256，并通过 USB 烧录固件；修正摇杆姿态轴，改进安装包清理、命令悬停样式与提示气泡位置。
+  Added a firmware updater that checks GitHub releases, verifies SHA-256 and flashes over USB; corrected joystick pose axes and improved installer cleanup, command hover styling and tooltip placement.
+
 ### v1.6.2 — 2026-12-19
 
 - 优化 Bambu Studio 控制。

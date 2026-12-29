@@ -202,28 +202,32 @@ protected:
                     : m_tone == Tone::Yellow ? QColor("#FFB900") : QColor("#F04448");
         const bool dark = qApp->property("darkTheme").toBool();
         // Feather each edge inward, keeping the centre clear for the text.
-        auto shade = [&](QPointF start, QPointF end) {
+        auto shade = [&](QPointF start, QPointF end, int strength) {
             QLinearGradient glow(start, end);
-            edge.setAlpha(dark ? 64 : 48);
+            edge.setAlpha(strength);
             glow.setColorAt(0, edge);
+            edge.setAlpha(strength / 3);
+            glow.setColorAt(0.4, edge);
             edge.setAlpha(0);
             glow.setColorAt(1, edge);
             painter.fillRect(bounds, glow);
         };
-        const qreal depth = qMin(24.0, height() * 0.22);
-        shade(bounds.topLeft(), bounds.topLeft() + QPointF(0, depth));
-        shade(bounds.bottomLeft(), bounds.bottomLeft() - QPointF(0, depth));
-        shade(bounds.topLeft(), bounds.topLeft() + QPointF(depth, 0));
-        shade(bounds.topRight(), bounds.topRight() - QPointF(depth, 0));
+        const qreal depth = bounds.height() * 0.38;
+        const qreal leftWidth = qMin(bounds.width() * 0.28, bounds.height() * 1.4);
+        const int strength = dark ? 64 : 48;
+        shade(bounds.topLeft(), bounds.topLeft() + QPointF(0, depth), strength);
+        shade(bounds.bottomLeft(), bounds.bottomLeft() - QPointF(0, depth), strength);
+        shade(bounds.topLeft(), bounds.topLeft() + QPointF(leftWidth, 0), strength * 2);
+        shade(bounds.topRight(), bounds.topRight() - QPointF(depth, 0), strength);
 
         painter.translate(width() - 34, 22);
         painter.scale(1.35, 1.35);
-        edge.setAlpha(dark ? 54 : 44);
-        painter.setPen(QPen(edge, 8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        edge.setAlpha(dark ? 40 : 32);
+        painter.setPen(QPen(edge, 8, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
         if (m_tone == Tone::Yellow) {
             painter.drawPolygon(QPolygonF{{0,-31}, {36,29}, {-36,29}});
-            painter.drawLine(0, -6, 0, 6);
-            painter.drawPoint(0, 17);
+            painter.fillRect(QRectF(-4, -9, 8, 16), edge);
+            painter.fillRect(QRectF(-4, 12, 8, 8), edge);
         } else {
             painter.drawEllipse(QPointF(), 32, 32);
             if (m_tone == Tone::Green) {
@@ -284,7 +288,6 @@ public:
         header->addStretch(1);
         header->addWidget(m_status);
         header->addWidget(toggle);
-        header->addSpacing(64);
         layout->addLayout(header);
         auto* hint = new ElidedLabel;
         hint->setFullText("为 LCEDA、Photoshop、Premiere 提供本机六轴数据通道。");
@@ -351,7 +354,6 @@ public:
         heading->addWidget(m_identity, 0, Qt::AlignVCenter);
         heading->addStretch(1);
         heading->addWidget(m_status, 0, Qt::AlignVCenter);
-        heading->addSpacing(64);
         layout->addLayout(heading);
         m_hint = new ElidedLabel;
         layout->addWidget(m_hint);

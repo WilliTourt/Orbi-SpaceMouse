@@ -72,12 +72,21 @@ public:
         : QScrollArea(parent)
     {
         setFrameShape(QFrame::NoFrame);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setWidgetResizable(false);
         setFocusPolicy(Qt::NoFocus);
         setAlignment(Qt::AlignVCenter);
-        setFixedHeight(kButtonSize + 2);
+        // Balance the scrollbar below the icons so they stay centred in the header.
+        setViewportMargins(0, 8, 0, 0);
+        setFixedHeight(kButtonSize + 18);
+        horizontalScrollBar()->setObjectName("SoftwareScroll");
+        horizontalScrollBar()->setSingleStep(kButtonSize + kSpacing);
+        for (auto side : {Qt::AlignLeft, Qt::AlignRight}) {
+            auto* spacer = new QWidget;
+            spacer->setFixedWidth(kButtonSize);
+            addScrollBarWidget(spacer, side);
+        }
         viewport()->setAutoFillBackground(false);
         m_fade = new StripFade(this, kFadeLength);
     }

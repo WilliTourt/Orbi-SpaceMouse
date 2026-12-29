@@ -185,7 +185,7 @@ QPushButton#ToggleBtn:checked {
 QScrollArea { border: none; background: transparent; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar::handle:vertical {
-    background: #dcdce4; border-radius: 5px; min-height: 30px;
+    background: #dcdce4; min-height: 30px;
 }
 QScrollBar::handle:vertical:hover { background: #c6c6d2; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
@@ -252,6 +252,19 @@ inline QString colors(bool dark,int corners=2)
         QCheckBox::indicator:disabled {border-color:#9ba3a0;}
     )QSS").arg(dark?"#82d3c2":"#126c69",dark?"#373d3d":"#ffffff",dark?"#eeeeef":"#252929",dark?"#344947":"#e7f1ed",dark?"#b3c1bc":"#647470");
     const int radius=controlRadius(corners);
+    css += QStringLiteral(R"QSS(
+        QScrollBar::handle:vertical { border-radius:%1px; }
+        QScrollBar#SoftwareScroll:horizontal {
+            height:8px; margin:4px 0 0 0; border:none; border-radius:%2px;
+            background:rgba(128,133,140,32);
+        }
+        QScrollBar#SoftwareScroll::handle:horizontal {
+            min-width:24px; border-radius:%2px; background:rgba(128,133,140,126);
+        }
+        QScrollBar#SoftwareScroll::handle:horizontal:hover { background:palette(highlight); }
+        QScrollBar#SoftwareScroll::add-line:horizontal,
+        QScrollBar#SoftwareScroll::sub-line:horizontal { width:0; }
+    )QSS").arg(corners == 0 ? 0 : 5).arg(corners == 0 ? 0 : 2);
     css+=QStringLiteral(R"QSS(
         QPushButton,QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit,#StatusBadge {background:%2;color:%3;border:none;border-radius:%1px;}
         QSpinBox QLineEdit,QDoubleSpinBox QLineEdit,QKeySequenceEdit QLineEdit {background:transparent;}
