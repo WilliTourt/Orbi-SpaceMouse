@@ -16,12 +16,18 @@ param(
     [string]$Application,
     [string]$Action,
     [string]$Target,
+    [string]$ResultFile,
     [string]$PayloadDir = $PSScriptRoot
 )
 
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$nxLog = Join-Path $env:APPDATA 'Orbi\nx-integration.log'
+try {
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $nxLog)
+    Add-Content -LiteralPath $nxLog -Encoding UTF8 -Value ("$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') SCRIPT_START app='$Application' action='$Action' target='$Target' payload='$PayloadDir' pid=$PID")
+} catch { }
 $result = [ordered]@{ installed = $false; detected = $false; path = ''; programPath = ''; message = '' }
 $bases = @()
 
@@ -41,8 +47,17 @@ function Write-Reg($Base, [string]$Key, [string]$Name, $Value, [string]$Kind = '
 }
 function Hash([string]$Path) {
     if (!$Path) { return '' }
-    if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
-    return ''
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = $null
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '')
+    } catch { return '' }
+    finally {
+        if ($stream) { $stream.Dispose() }
+        $sha.Dispose()
+    }
 }
 function Is-Navlib([string]$Path) {
     if (!$Path) { return $false }
@@ -174,6 +189,7 @@ function Detect-Exe([string]$Name) {
         'Premiere Pro' { @('Adobe\Adobe Premiere Pro*\Adobe Premiere Pro.exe') }
         'Fusion' { @('Autodesk\webdeploy\production\*\Fusion360.exe', 'Autodesk\webdeploy\production\*\Fusion\Fusion.exe', 'Autodesk\webdeploy\production\*\FusionLauncher.exe') }
         'CATIA' { @('Dassault Systemes\*\win_b64\code\bin\CNEXT.exe', 'CATIA\win_b64\code\bin\CNEXT.exe', 'CATIA*\win_b64\code\bin\CNEXT.exe') }
+        'Siemens NX' { @('Siemens\NX*\UGII\ugraf.exe', 'Siemens\NX\UGII\ugraf.exe') }
     }
     foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
         foreach ($prefix in @('', 'Program Files', 'Program Files (x86)')) {
@@ -188,13 +204,13 @@ function Detect-Exe([string]$Name) {
 }
 
 try {
-    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro', 'Photoshop', 'Premiere Pro', 'Fusion', 'CATIA')) { throw 'Unsupported application.' }
+    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro', 'Photoshop', 'Premiere Pro', 'Fusion', 'CATIA', 'Siemens NX')) { throw 'Unsupported application.' }
     if ($Action -notin @('Status', 'Install', 'Remove')) { throw 'Action must be Status, Install or Remove.' }
     if (!$PayloadDir) { $PayloadDir = $PSScriptRoot }
     $PayloadDir = [IO.Path]::GetFullPath($PayloadDir)
     $lm = Open-Base 'LocalMachine'
     $cu = Open-Base 'CurrentUser'
-    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } 'Photoshop' { 'Photoshop.exe' } 'Premiere Pro' { 'Adobe Premiere Pro.exe' } 'Fusion' { 'Fusion360.exe' } 'CATIA' { 'CNEXT.exe' } }
+    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } 'Photoshop' { 'Photoshop.exe' } 'Premiere Pro' { 'Adobe Premiere Pro.exe' } 'Fusion' { 'Fusion360.exe' } 'CATIA' { 'CNEXT.exe' } 'Siemens NX' { 'ugraf.exe' } }
     $userVersion = ''
     if ($Application -eq 'Blender' -and $Target -and (Test-Path -LiteralPath $Target -PathType Container)) {
         $full = [IO.Path]::GetFullPath($Target).TrimEnd('\')
@@ -608,9 +624,20 @@ try {
             if ($Action -eq 'Install') {
                 if (!$exe) { throw 'CATIA was not detected. Select CNEXT.exe or the CATIA installation directory.' }
                 if (!(Is-CatiaBridge $bridge)) { throw 'CATIA RPC bridge payload is missing or invalid. Repair Orbi Studio.' }
-                $service = Get-Service -Name 'Mgl3DCtlrRPCService' -ErrorAction SilentlyContinue
-                if (($service -and $service.Status -eq 'Running') -or (Get-Process 3DxService -ErrorAction SilentlyContinue)) {
-                    throw '3DxWare is using the CATIA controller channel. Exit 3DxWare and stop Mgl3DCtlrRPCService before installing.'
+                $service = Get-CimInstance Win32_Service -Filter "Name='Mgl3DCtlrRPCService'" -ErrorAction SilentlyContinue
+                $conflictProcess = Get-Process 3DxService -ErrorAction SilentlyContinue
+                if (($service -and $service.State -eq 'Running') -or $conflictProcess) {
+                    if ($service -and $service.State -eq 'Running') {
+                        Stop-Service -Name 'Mgl3DCtlrRPCService' -Force -ErrorAction Stop
+                    }
+                    if ($conflictProcess) {
+                        $conflictProcess | Stop-Process -Force -ErrorAction SilentlyContinue
+                    }
+                    Start-Sleep -Milliseconds 900
+                    $stillService = Get-CimInstance Win32_Service -Filter "Name='Mgl3DCtlrRPCService'" -ErrorAction SilentlyContinue
+                    if (($stillService -and $stillService.State -eq 'Running') -or (Get-Process 3DxService -ErrorAction SilentlyContinue)) {
+                        throw '3DxWare is using the CATIA controller channel and could not be stopped. Exit 3DxWare and retry.'
+                    }
                 }
                 $envPath = Find-CatiaEnvironment $exe
                 if (!$envPath) { throw 'CATIA environment file was not found. Check the CATIA Start Menu shortcut has -env and -direnv arguments.' }
@@ -618,8 +645,30 @@ try {
                     throw 'A CATIA integration for another installation already exists. Remove it before selecting a different CATIA version.'
                 }
                 $backup = "$envPath.orbi-catia-bak"
-                if (!$state -and (Test-Path -LiteralPath $backup)) { throw 'A CATIA environment backup already exists. Resolve it before installing.' }
-                if (!$state) { Copy-Item -LiteralPath $envPath -Destination $backup }
+                if (!$state -and !(Test-Path -LiteralPath $backup -PathType Leaf) -and (Test-Path -LiteralPath "$envPath.orbi-orig" -PathType Leaf)) {
+                    $backup = "$envPath.orbi-orig"
+                }
+                if (!$state -and (Test-Path -LiteralPath $backup -PathType Leaf)) {
+                    $currentText = [IO.File]::ReadAllText($envPath, [Text.Encoding]::GetEncoding(28591))
+                    if ($currentText -notmatch '(?im)^\s*CATVRStartSpaceDaemon\s*=\s*1\s*$') {
+                        if ((Hash $envPath) -and ((Hash $envPath) -eq (Hash $backup))) {
+                            Remove-Item -LiteralPath $backup -Force
+                        } else {
+                            throw 'A CATIA environment backup already exists. Resolve it before installing.'
+                        }
+                    }
+                }
+                if (!$state -and !(Test-Path -LiteralPath $backup -PathType Leaf)) { Copy-Item -LiteralPath $envPath -Destination $backup }
+                $serviceStartMode = if ($state -and $state.serviceStartMode) { [string]$state.serviceStartMode } else { '' }
+                $serviceDisabledByOrbi = [bool]($state -and $state.serviceDisabledByOrbi)
+                $service = Get-CimInstance Win32_Service -Filter "Name='Mgl3DCtlrRPCService'" -ErrorAction SilentlyContinue
+                if ($service) {
+                    if (!$serviceStartMode) { $serviceStartMode = [string]$service.StartMode }
+                    if ($service.StartMode -ne 'Disabled') {
+                        Set-Service -Name 'Mgl3DCtlrRPCService' -StartupType Disabled -ErrorAction Stop
+                        $serviceDisabledByOrbi = $true
+                    }
+                }
                 $catiaEncoding = [Text.Encoding]::GetEncoding(28591)
                 $contents = [IO.File]::ReadAllText($envPath, $catiaEncoding)
                 $contents = [regex]::Replace($contents, '(?im)^\s*CATVRDoNotStartSpaceDaemon\s*=.*(?:\r?\n|$)', '')
@@ -627,7 +676,7 @@ try {
                     $contents = $contents.TrimEnd("`r", "`n") + "`r`nCATVRStartSpaceDaemon=1`r`n"
                     [IO.File]::WriteAllText($envPath, $contents, $catiaEncoding)
                 }
-                $stateObject = [ordered]@{ programPath = $exe; envPath = $envPath; backupPath = $backup; bridgePath = $bridge }
+                $stateObject = [ordered]@{ programPath = $exe; envPath = $envPath; backupPath = $backup; bridgePath = $bridge; serviceName = 'Mgl3DCtlrRPCService'; serviceStartMode = $serviceStartMode; serviceDisabledByOrbi = $serviceDisabledByOrbi }
                 $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $statePath)
                 [IO.File]::WriteAllText($statePath, ($stateObject | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
                 $installed = $true
@@ -644,6 +693,15 @@ try {
                     Get-CimInstance Win32_Process -Filter "Name='OrbiRpcBridge.exe'" -ErrorAction SilentlyContinue |
                         Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $state.bridgePath } |
                         ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+                    if ($state.serviceDisabledByOrbi -and $state.serviceStartMode) {
+                        $svcInfo = Get-CimInstance Win32_Service -Filter "Name='Mgl3DCtlrRPCService'" -ErrorAction SilentlyContinue
+                        if ($svcInfo) {
+                            $targetMode = if ([string]$state.serviceStartMode -eq 'Auto') { 'Automatic' } else { [string]$state.serviceStartMode }
+                            if ($targetMode -in @('Automatic', 'Manual', 'Disabled')) {
+                                Set-Service -Name 'Mgl3DCtlrRPCService' -StartupType $targetMode -ErrorAction SilentlyContinue
+                            }
+                        }
+                    }
                     Remove-Item -LiteralPath $statePath -Force
                 }
                 $installed = $false
@@ -653,10 +711,196 @@ try {
                 elseif ($installed) { 'Orbi CATIA bridge installed. Restart CATIA with Orbi Studio running.' }
                 else { 'Orbi CATIA bridge is not installed.' }
         }
+        'Siemens NX' {
+            $nxLog = Join-Path $env:APPDATA 'Orbi\nx-integration.log'
+            function Write-NxIntegrationLog([string]$Line) {
+                $stamp = [DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss.fff')
+                Add-Content -LiteralPath $nxLog -Value "$stamp $Line" -Encoding UTF8
+            }
+            function Read-NxUserEnv([string]$Name) {
+                $key = $cu.OpenSubKey('Environment')
+                if ($null -eq $key) { return @{ exists = $false; value = ''; kind = 'String' } }
+                try {
+                    if ($key.GetValueNames() -notcontains $Name) { return @{ exists = $false; value = ''; kind = 'String' } }
+                    $raw = $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                    return @{ exists = $true; value = [string]$raw; kind = $key.GetValueKind($Name).ToString() }
+                } finally { $key.Dispose() }
+            }
+            function Write-NxUserEnv([string]$Name, [string]$Value) {
+                $key = $cu.CreateSubKey('Environment')
+                try { $key.SetValue($Name, $Value, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Dispose() }
+            }
+            function Remove-NxUserEnv([string]$Name) {
+                $key = $cu.OpenSubKey('Environment', $true)
+                if ($null -eq $key) { return }
+                try {
+                    if ($key.GetValueNames() -contains $Name) { $key.DeleteValue($Name, $false) }
+                } finally { $key.Dispose() }
+            }
+            function Restore-NxUserEnvEntry($Entry) {
+                if ($null -eq $Entry) { return }
+                $name = [string]$Entry.name
+                if (!$name) { return }
+                if ([bool]$Entry.exists) {
+                    $kind = [Microsoft.Win32.RegistryValueKind]::String
+                    try { if ($Entry.kind) { $kind = [Microsoft.Win32.RegistryValueKind]$Entry.kind } } catch { }
+                    $key = $cu.CreateSubKey('Environment')
+                    try { $key.SetValue($name, [string]$Entry.value, $kind) } finally { $key.Dispose() }
+                } else {
+                    Remove-NxUserEnv $name
+                }
+            }
+            function Publish-NxEnvironmentChange {
+                if (-not ('OrbiNxEnvBroadcast' -as [type])) {
+                    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class OrbiNxEnvBroadcast {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+    public static void Notify() {
+        UIntPtr result;
+        SendMessageTimeout(new IntPtr(0xffff), 0x001A, UIntPtr.Zero, "Environment", 0x0002, 5000, out result);
+    }
+}
+'@
+                }
+                [OrbiNxEnvBroadcast]::Notify()
+            }
+            $statePath = Join-Path $env:APPDATA 'Orbi\integration-nx.json'
+            $plugin = Join-Path $PayloadDir 'plugins\nx\ugii_dir\v2312\startup\OrbiNX.dll'
+            $pluginRoot = Join-Path $PayloadDir 'plugins\nx\ugii_dir'
+            $pluginDirValue = $pluginRoot.TrimEnd('\') + '\'
+            $state = $null
+            if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+                try { $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json }
+                catch { throw 'NX integration state is invalid.' }
+            }
+            if (!$exe -and $state.programPath -and (Test-Path -LiteralPath $state.programPath -PathType Leaf)) {
+                $exe = $state.programPath
+                $result.detected = $true
+                $result.programPath = $exe
+            }
+            $nxRoot = if ($exe) { Split-Path -Parent (Split-Path -Parent $exe) } else { [string]$state.nxRoot }
+            $envFile = if ($state.envFile) { [IO.Path]::GetFullPath($state.envFile) }
+                elseif ($nxRoot) { Join-Path $nxRoot 'UGII\ugii_env.dat' } else { '' }
+            $result.path = $plugin
+            $envDirNow = Read-NxUserEnv 'UGII_3DCONNEXION_DIR'
+            $envDir32Now = Read-NxUserEnv 'UGII_3DCONNEXION_DIR32'
+            $envLibNow = Read-NxUserEnv 'UGII_3DCONNEXION_LIBRARY'
+            $envReady = [bool]($envDirNow.exists -and $envDir32Now.exists -and $envLibNow.exists -and
+                ([string]$envDirNow.value -ieq $pluginDirValue) -and
+                ([string]$envDir32Now.value -ieq $pluginDirValue) -and
+                ([string]$envLibNow.value -ieq $plugin))
+            $installed = [bool]($state -and $envFile -and $envReady -and (Test-Path -LiteralPath $plugin -PathType Leaf) -and
+                (Test-Path -LiteralPath $envFile -PathType Leaf) -and
+                ([IO.File]::ReadAllText($envFile) -match '(?im)^\s*UGII_3DCONNEXION_LIBRARY\s*=.*OrbiNX\.dll\s*;?\s*$'))
+            Write-NxIntegrationLog("action=$Action exe='$exe' nxRoot='$nxRoot' envFile='$envFile' plugin='$plugin' stateExists=$([bool]$state) envReady=$envReady installed=$installed")
+            if ($state) { Write-NxIntegrationLog("stateEnv='$($state.envFile)' stateProgram='$($state.programPath)' backup='$($state.backupPath)'") }
+            Write-NxIntegrationLog("userEnv dir='$($envDirNow.value)' dir32='$($envDir32Now.value)' library='$($envLibNow.value)'")
+            if ($Action -ne 'Status' -and (Get-Process ugraf -ErrorAction SilentlyContinue)) {
+                throw 'Close NX before changing its integration.'
+            }
+            if ($Action -eq 'Install') {
+                if (!$exe) { throw 'Siemens NX was not detected. Select ugraf.exe or its NX installation directory.' }
+                if (!(Test-Path -LiteralPath $plugin -PathType Leaf)) { throw 'NX plugin payload is missing. Repair Orbi Studio.' }
+                if (!$envFile -or !(Test-Path -LiteralPath $envFile -PathType Leaf)) { throw 'NX UGII\ugii_env.dat was not found.' }
+                if ($state -and $state.envFile -ine $envFile) { throw 'An NX integration for another installation exists. Remove it first.' }
+                $backup = "$envFile.orbi-nx-bak"
+                if (!$state -and (Test-Path -LiteralPath $backup -PathType Leaf)) {
+                    $currentText = [IO.File]::ReadAllText($envFile)
+                    if ($currentText -match '(?m)^# BEGIN ORBI NX INTEGRATION\r?$') {
+                        Write-NxIntegrationLog('orphan Orbi NX block without state: restoring backup before reinstall')
+                        Copy-Item -LiteralPath $backup -Destination $envFile -Force
+                        Remove-Item -LiteralPath $backup -Force
+                    } elseif ((Hash $envFile) -and ((Hash $envFile) -eq (Hash $backup))) {
+                        Write-NxIntegrationLog('removing identical orphan backup')
+                        Remove-Item -LiteralPath $backup -Force
+                    } else {
+                        throw 'An NX environment backup already exists. Resolve it before installing.'
+                    }
+                }
+                if (!$state) { Copy-Item -LiteralPath $envFile -Destination $backup }
+                $blockLines = @(
+                    ('UGII_3DCONNEXION_DIR=' + $pluginRoot + '\'),
+                    ('UGII_3DCONNEXION_DIR32=' + $pluginRoot + '\'),
+                    ('UGII_3DCONNEXION_LIBRARY=' + $plugin)
+                )
+                $block = $blockLines -join "`r`n"
+                $contents = [IO.File]::ReadAllText($envFile)
+                $contents = [regex]::Replace($contents, '(?ms)^# BEGIN ORBI NX INTEGRATION\r?\n.*?^# END ORBI NX INTEGRATION\r?\n?', '')
+                $managedBlock = "# BEGIN ORBI NX INTEGRATION`r`n" + $block + "`r`n# END ORBI NX INTEGRATION`r`n"
+                [IO.File]::WriteAllText($envFile, $contents.TrimEnd("`r", "`n") + "`r`n" + $managedBlock, [Text.Encoding]::Default)
+                Write-NxIntegrationLog("wrote managed block to '$envFile': $block")
+
+                if ($state -and ($state.PSObject.Properties.Name -contains 'envBackup')) {
+                    $envBackup = @($state.envBackup)
+                } else {
+                    $envBackup = @()
+                    foreach ($name in @('UGII_3DCONNEXION_DIR', 'UGII_3DCONNEXION_DIR32', 'UGII_3DCONNEXION_LIBRARY')) {
+                        $old = Read-NxUserEnv $name
+                        $envBackup += [pscustomobject]@{
+                            name = $name
+                            exists = [bool]$old.exists
+                            value = [string]$old.value
+                            kind = [string]$old.kind
+                        }
+                    }
+                }
+                Write-NxUserEnv 'UGII_3DCONNEXION_DIR' $pluginDirValue
+                Write-NxUserEnv 'UGII_3DCONNEXION_DIR32' $pluginDirValue
+                Write-NxUserEnv 'UGII_3DCONNEXION_LIBRARY' $plugin
+                Publish-NxEnvironmentChange
+                Write-NxIntegrationLog("set user env DIR='$pluginDirValue' DIR32='$pluginDirValue' LIBRARY='$plugin'")
+
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $statePath)
+                [IO.File]::WriteAllText($statePath, (@{ programPath = $exe; nxRoot = $nxRoot; envFile = $envFile; backupPath = $backup; envBackup = @($envBackup) } | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+                $installed = $true
+            } elseif ($Action -eq 'Remove' -and $state) {
+                if ($state.backupPath -and (Test-Path -LiteralPath $state.backupPath -PathType Leaf)) {
+                    Copy-Item -LiteralPath $state.backupPath -Destination $state.envFile -Force
+                    Remove-Item -LiteralPath $state.backupPath -Force
+                } elseif (Test-Path -LiteralPath $state.envFile -PathType Leaf) {
+                    $contents = [IO.File]::ReadAllText($state.envFile)
+                    $contents = [regex]::Replace($contents, '(?ms)^# BEGIN ORBI NX INTEGRATION\r?\n.*?^# END ORBI NX INTEGRATION\r?\n?', '')
+                    [IO.File]::WriteAllText($state.envFile, $contents, [Text.Encoding]::Default)
+                }
+                if ($state.PSObject.Properties.Name -contains 'envBackup') {
+                    foreach ($entry in @($state.envBackup)) { Restore-NxUserEnvEntry $entry }
+                    Publish-NxEnvironmentChange
+                    Write-NxIntegrationLog('restored user NX environment from state backup')
+                } else {
+                    foreach ($entry in @(
+                        @{ name = 'UGII_3DCONNEXION_DIR'; orbi = $true },
+                        @{ name = 'UGII_3DCONNEXION_DIR32'; orbi = $true },
+                        @{ name = 'UGII_3DCONNEXION_LIBRARY'; orbi = $false })) {
+                        $old = Read-NxUserEnv $entry.name
+                        if ($old.exists) {
+                            $value = [string]$old.value
+                            $isOrbi = if ($entry.orbi) { $value -match '(?i)\\plugins\\nx\\ugii_dir\\?$' } else { $value -match '(?i)OrbiNX\.dll$' }
+                            if ($isOrbi) { Remove-NxUserEnv $entry.name }
+                        }
+                    }
+                    Publish-NxEnvironmentChange
+                }
+                Remove-Item -LiteralPath $statePath -Force
+                $installed = $false
+            }
+            $result.installed = $installed
+            $result.message = if ($Action -eq 'Remove') { 'Orbi NX integration removed and the environment restored.' }
+                elseif ($installed) { 'Orbi NX plugin installed. Restart NX with Orbi Studio running.' }
+                else { 'Orbi NX plugin is not installed.' }
+        }
     }
     $code = 0
 } catch {
     $result.message = $_.Exception.Message
+    if ($Application -eq 'Siemens NX') {
+        try { Add-Content -LiteralPath $nxLog -Encoding UTF8 -Value ("$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') SCRIPT_ERROR app='$Application' action='$Action' line=$($_.InvocationInfo.ScriptLineNumber) error='$($_.ToString())'") } catch { }
+    }
+    if ($Application -eq 'Siemens NX') {
+        try { Add-Content -LiteralPath (Join-Path $env:APPDATA 'Orbi\nx-integration.log') -Value (([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss.fff')) + ' ERROR ' + $_.ToString()) -Encoding UTF8 } catch { }
+    }
     if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
         $result.message += ' [' + $_.InvocationInfo.ScriptLineNumber + ']'
     }
@@ -665,4 +909,7 @@ try {
     foreach ($b in $bases) { $b.Dispose() }
 }
 $result | ConvertTo-Json -Compress
+if ($ResultFile) {
+    try { [IO.File]::WriteAllText($ResultFile, ($result | ConvertTo-Json -Compress), [Text.Encoding]::UTF8) } catch { }
+}
 exit $code

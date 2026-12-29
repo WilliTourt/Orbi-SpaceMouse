@@ -1,15 +1,8 @@
-# Orbi Adobe integrations
+# Orbi Adobe 插件
 
-These UXP plugins read axis input from Orbi Studio over loopback HTTP at `localhost:29470`. The WebSocket bridge switch in Studio controls this listener.
+Photoshop 与 Premiere Pro 的 UXP 面板，从本机回环 `localhost:29470` 读取 Orbi Studio 的轴数据。
 
-Build the packages from the `software` directory with `powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package-adobe.ps1`. The Studio installer also includes both packages. In Application Integrations, choose Install / Repair, restart the host, and enable the WebSocket bridge. Studio extracts the Photoshop bundle into the selected Photoshop installation's `Plug-ins` directory. For Premiere, Studio installs the bundle into the current user's `%APPDATA%\Adobe\UXP\Plugins\External` directory. Use Remove Integration to remove the corresponding Orbi files.
-
-## Photoshop
-
-Install `Orbi-Photoshop.ccx` for Photoshop 25.0 or later. Open Orbi Navigation and enable it with a test image open. Z controls the rate of continuous view zoom through `setPanZoom`. The zoom speed slider scales that rate.
-
-## Premiere Pro
-
-In Studio, install the Premiere Pro integration for Premiere Pro 25.6 or later. Restart Premiere, open a sequence, and select Window → UXP Plugins → Orbi Premiere Navigation → Orbi Navigation. The panel starts with navigation enabled. X moves the playhead by whole sequence frames at up to 600 frames per second. Y scrolls the tracks and Z zooms the timeline. For Y and Z, keep the mouse over the timeline's clip area. Y uses Ctrl + wheel and Z uses Alt + wheel. The plugin menu also contains enable and disable commands.
-
-The local installation method requires verification in the respective Adobe hosts. Studio reports file deployment and host compatibility.
+- 安装：Orbi Studio → 应用集成 → Adobe 插件「安装 / 修复」，重启宿主软件并开启 Studio 的 WebSocket 桥接。
+- Photoshop：需要 25.0 及以上；打开「Orbi Navigation」面板。Z 轴控制连续缩放。
+- Premiere Pro：需要 25.6 及以上；`窗口 → UXP Plugins → Orbi Premiere Navigation → Orbi Navigation`。X 移动播放头，Y 滚动轨道，Z 缩放时间线（鼠标放在时间线片段区域），对应 Ctrl+滚轮 / Alt+滚轮。
+- 构建：在 `software` 目录执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package-adobe.ps1`，安装包也会包含两个 `.ccx`。

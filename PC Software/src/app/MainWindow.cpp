@@ -512,7 +512,7 @@ const QStringList& actionNames() {
 }
 const QStringList& profileNames() {
     static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio","LCEDA Pro",
-                                    "Photoshop","Premiere Pro","Fusion","CATIA"};
+                                    "Photoshop","Premiere Pro","Fusion","CATIA","Siemens NX"};
     return names;
 }
 oc::KeyStroke shortcutStroke(QKeyCombination chord){
@@ -1172,8 +1172,9 @@ void MainWindow::onTick()
             const bool isFusion = exe == "fusionlauncher.exe" || exe == "fusion.exe";
             const bool isFusion360 = exe == "fusion360.exe";
             const bool isCatia = exe == "cnext.exe";
+            const bool isNx = exe == "ugraf.exe";
             // The extension drives the view while the bridge is listening.
-            const AppProfile* matched = isFusion || isFusion360 || isCatia ||
+            const AppProfile* matched = isFusion || isFusion360 || isCatia || isNx ||
                 ((isLceda || isPhotoshop || isPremiere) && lcedaBridgeEnabled())
                 ? nullptr : m_apps.match(matchExe, title);
 
@@ -1195,6 +1196,7 @@ void MainWindow::onTick()
                              : isPremiere ? premiereProfile
                              : isFusion || isFusion360 ? fusionProfile
                              : isCatia ? catiaProfile
+                             : isNx ? nxProfile
                              : 0;
             if (active != m_activeProfile || (!matched && !m_currentApp.isEmpty())) {
                 m_currentApp.clear();
@@ -1481,9 +1483,9 @@ QWidget* MainWindow::buildTopBar()
     });
     auto* group=new QButtonGroup(this);
     const auto& names = profileNames();
-    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere","fusion","catia"};
+    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere","fusion","catia","nx"};
     // Display order is independent of the IDs used by saved profiles.
-    for (int i : {0, 1, fusionProfile, catiaProfile, 2, 3, bambuProfile, lcedaProfile, photoshopProfile, premiereProfile}) {
+    for (int i : {0, 1, fusionProfile, catiaProfile, nxProfile, 2, 3, bambuProfile, lcedaProfile, photoshopProfile, premiereProfile}) {
         auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
         button->setCheckable(true);

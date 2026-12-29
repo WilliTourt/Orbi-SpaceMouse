@@ -118,7 +118,7 @@ Orbi Studio 是 Windows 配套软件，C++ 加 Qt 6 Widgets 与 OpenGL 编写。
 - **轴调校：** 每轴死区、响应灵敏度、方向，输出范围。
 - **映射：** 把处理后的轴和按键事件变成鼠标移动、滚轮、按键、拖拽和按时间排序的宏。
 - **按应用配置：** 用前台进程名和窗口标题匹配规则，进入某个应用就套用对应配置。
-- **桌面集成** · [Orbi Studio v1.7.1 支持的软件](SUPPORTED_SOFTWARE.md)
+- **桌面集成** · [Orbi Studio 现支持的软件](SUPPORTED_SOFTWARE.md)
   - **Blender：** “Orbi 3D Mouse” 插件通过共享内存接收处理后的六轴。
   - **嘉立创 EDA 专业版：** 扩展通过本机 WebSocket 桥连上 OrbiStudio，平移、缩放和旋转原理图、PCB 与三维预览。
   - **SolidWorks：** COM 专用插件。

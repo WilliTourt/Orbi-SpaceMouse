@@ -92,7 +92,8 @@ private:
     static constexpr int premiereProfile = 7;
     static constexpr int fusionProfile = 8;
     static constexpr int catiaProfile = 9;
-    static constexpr int profileCount = catiaProfile + 1;
+    static constexpr int nxProfile = 10;
+    static constexpr int profileCount = nxProfile + 1;
     QProcess* m_catiaBridge = nullptr;
     void syncCatiaBridge();
     int m_assign[profileCount][2] = {};

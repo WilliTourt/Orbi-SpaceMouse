@@ -26,7 +26,8 @@ QString ProfileStore::path(int profile)
     return dir + QStringList{"/feel.json","/feel-solidworks.json","/feel-blender.json",
                              "/feel-kicad.json","/feel-bambu-studio.json","/feel-lceda.json",
                              "/feel-photoshop.json","/feel-premiere.json",
-                             "/feel-fusion.json", "/feel-catia.json"}.at(profile);
+                             "/feel-fusion.json", "/feel-catia.json",
+                             "/feel-nx.json"}.at(profile);
 }
 
 bool ProfileStore::load(orbi::core::AxisSettings& out, int profile)

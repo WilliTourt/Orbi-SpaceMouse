@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -40,7 +41,8 @@ public:
             : application == "WebSocket 桥接" ? "settings"
             : application == "Photoshop" ? "photoshop"
             : application == "Premiere Pro" ? "premiere"
-            : application == "Fusion" ? "fusion" : application == "CATIA" ? "catia" : "lceda";
+            : application == "Fusion" ? "fusion" : application == "CATIA" ? "catia"
+            : application == "Siemens NX" ? "nx" : "lceda";
         const bool adobe = application == "Photoshop" || application == "Premiere Pro";
         const QString iconExtension = application == "WebSocket 桥接" ? ".svg"
             : (application == "Fusion" || application == "CATIA") ? ".ico" : ".png";
@@ -99,6 +101,11 @@ public:
         }
         if (application == "CATIA") {
             auto* hint = new QLabel("CATIA V5 使用本机 Magellan 桥接。请保持 Orbi Studio 运行，并确保 3DxWare 未占用 CATIA 控制器通道。");
+            hint->setWordWrap(true);
+            layout->addWidget(hint);
+        }
+        if (application == "Siemens NX") {
+            auto* hint = new QLabel("NX 2312 使用 NX Open UF_VIEW 插件。安装前请关闭 NX，安装后重启 NX；Studio 必须保持运行。");
             hint->setWordWrap(true);
             layout->addWidget(hint);
         }
@@ -182,12 +189,24 @@ private:
         const bool elevated = action != "Status" && m_application != "Blender"
             && m_application != "LCEDA Pro" && m_application != "Premiere Pro"
             && m_application != "Fusion";
+        QString resultFile;
         if (elevated) {
+            resultFile = QDir::toNativeSeparators(
+                QDir::temp().absoluteFilePath("orbi-integration-" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json"));
+            QStringList elevatedArguments = arguments;
+            elevatedArguments << "-ResultFile" << resultFile;
             QStringList escaped;
-            for (const auto& value : arguments)
+            for (const auto& value : elevatedArguments)
                 escaped << quoted("\"" + value + "\"");
-            const QString script = "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden "
-                "-Wait -PassThru -ArgumentList @(" + escaped.join(',') + "); exit $p.ExitCode";
+            const QString script =
+                "$ErrorActionPreference = 'Stop'; "
+                "$p = $null; "
+                "try { "
+                "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru "
+                "-ArgumentList @(" + escaped.join(',') + ") "
+                "} catch { exit 1 }; "
+                "if ($null -eq $p) { exit 1 }; "
+                "exit $p.ExitCode";
             const auto encoded = QByteArray(reinterpret_cast<const char*>(script.utf16()),
                                              script.size() * 2).toBase64();
             arguments = {"-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
@@ -202,14 +221,26 @@ private:
                 finish("无法启动应用集成组件。");
         });
         connect(m_process, &QProcess::finished, this,
-            [this, action](int exitCode, QProcess::ExitStatus exitStatus) {
-                const auto output = m_process->readAll();
+            [this, action, resultFile](int exitCode, QProcess::ExitStatus exitStatus) {
+                QByteArray output;
+                if (!resultFile.isEmpty()) {
+                    QFile file(resultFile);
+                    if (file.open(QIODevice::ReadOnly)) {
+                        output = file.readAll();
+                        file.close();
+                    }
+                    QFile::remove(resultFile);
+                    if (output.isEmpty())
+                        output = m_process->readAll();
+                } else {
+                    output = m_process->readAll();
+                }
                 const auto result = QJsonDocument::fromJson(output).object();
                 if (exitCode || exitStatus != QProcess::NormalExit) {
                     auto message = result.value("message").toString();
                     if (message.isEmpty())
                         message = "操作未完成。请确认已授权，并关闭目标软件后重试。";
-                    finish((m_application == "Fusion" || m_application == "CATIA") ? translatedMessage(message) : message);
+                    finish(translatedMessage(message));
                     return;
                 }
                 if (action != "Status") {
@@ -285,10 +316,34 @@ private:
             return "LCEDA Pro 扩展已随 Orbi 安装包提供，请在扩展管理器中导入并启用。";
         if (message.contains("LCEDA Pro was not detected"))
             return "未检测到 LCEDA Pro，但仍可手动导入 Orbi 扩展。";
-        if (message.startsWith("Adobe host version "))
+        if (message.startsWith("Adobe host version ") || message.startsWith("Adobe host requires version"))
             return m_application == "Premiere Pro"
-                ? "当前 Premiere Pro 版本过低。请使用 25.6 或更新版本。"
-                : "当前 Photoshop 版本过低。请使用 25.0 或更新版本。";
+                ? "Premiere Pro 版本过低，请升级到 25.6 或更新版本。"
+                : "Photoshop 版本过低，请升级到 25.0 或更新版本。";
+        if (message.startsWith("Invalid Adobe plugin") || message.contains("Adobe plugin payload is missing"))
+            return "Adobe 插件包缺失或无效，请修复 Orbi Studio 安装。";
+        if (message.contains("Adobe plugin folder ownership could not be verified"))
+            return "无法确认已有 Adobe 插件目录的归属，已停止操作。";
+        if (message.contains("Orbi NavLib is present but the required"))
+            return "Orbi 导航组件已存在，但 KiCad 所需的驱动版本注册项缺失。";
+        if (message.contains("The KiCad marker belongs to a different installation"))
+            return "该 KiCad 集成属于另一个安装位置，请先移除原集成。";
+        if (message.contains("Payload TDxNavLib.dll is missing"))
+            return "KiCad 导航组件缺失，请修复 Orbi Studio 安装。";
+        if (message.contains("Remove the integration from the previously recorded KiCad"))
+            return "请先移除原 KiCad 目录中的集成，再安装到新位置。";
+        if (message.contains("Payload Orbi-SolidWorks.dll is missing"))
+            return "SolidWorks 插件文件缺失，请修复 Orbi Studio 安装。";
+        if (message.startsWith("CATIA integration state is invalid"))
+            return "CATIA 集成状态文件损坏，请检查备份后重试。";
+        if (message.startsWith("A CATIA environment backup already exists"))
+            return "CATIA 环境配置存在未处理的备份，请先处理备份后再安装。";
+        if (message.startsWith("NX integration state is invalid"))
+            return "NX 集成状态文件损坏，请检查后重试。";
+        if (message.startsWith("An NX integration for another installation"))
+            return "已为另一个 NX 安装位置部署插件，请先移除原集成。";
+        if (message.startsWith("An NX environment backup already exists"))
+            return "NX 环境配置存在未处理的备份，请先处理备份后再安装。";
         if (message.startsWith("Adobe plugin files deployed"))
             return "Orbi 插件已部署。请在插件（UXP 增效工具）菜单打开 Orbi Navigation。";
         if (message.startsWith("Orbi Fusion navigation DLL is installed"))
@@ -310,7 +365,7 @@ private:
         if (message.startsWith("CATIA environment file was not found"))
             return "找不到 CATIA 环境配置文件。请确认 CATIA 开始菜单快捷方式带有 -env 和 -direnv 参数。";
         if (message.startsWith("3DxWare is using"))
-            return "3DxWare 正占用 CATIA 控制器通道。请完全停止 3DxWare 及其服务后重试。";
+            return "3DxWare 仍占用 CATIA 控制器通道，自动停止未成功。请退出 3DxWare 后重试。";
         if (message.startsWith("Orbi CATIA bridge installed"))
             return "Orbi CATIA 桥接已安装。请保持 Orbi Studio 运行，然后重启 CATIA。";
         if (message.startsWith("Orbi CATIA bridge removed"))
@@ -319,6 +374,13 @@ private:
             return "CATIA 桥接尚未安装。";
         if (message.startsWith("CATIA RPC bridge payload"))
             return "CATIA 桥接程序缺失，请修复 Orbi Studio 安装。";
+        if (message.startsWith("Close NX")) return "请完全退出 NX，再安装或移除插件。";
+        if (message.startsWith("Siemens NX was not detected")) return "未检测到 Siemens NX。请选择 ugraf.exe 或 NX 安装目录。";
+        if (message.startsWith("NX UGII")) return "找不到 NX 用户配置文件 UGII\\ugii_env.dat。";
+        if (message.startsWith("NX plugin payload")) return "NX 插件文件缺失，请修复 Orbi Studio 安装。";
+        if (message.startsWith("Orbi NX plugin installed")) return "Orbi NX 插件已安装。请保持 Orbi Studio 运行并重启 NX。";
+        if (message.startsWith("Orbi NX integration removed")) return "Orbi NX 插件已移除，NX 配置已恢复。";
+        if (message == "Orbi NX plugin is not installed.") return "NX 插件尚未安装。";
         if (message.startsWith("A CATIA integration for another installation"))
             return "已为另一个 CATIA 版本安装桥接。请先移除原集成，再重新部署。";
         if (message.startsWith("A Blender integration for another user version"))
@@ -381,7 +443,7 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "Fusion", "CATIA", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
+    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "Fusion", "CATIA", "Siemens NX", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
     layout->addWidget(cards);
     return page;

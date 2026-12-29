@@ -294,7 +294,7 @@ end;
 
 procedure RemoveManagedIntegrations;
 var
-  Apps: array[0..6] of String;
+  Apps: array[0..7] of String;
   I, ExitCode: Integer;
   Params: String;
 begin
@@ -305,6 +305,7 @@ begin
   Apps[4] := 'Premiere Pro';
   Apps[5] := 'Fusion';
   Apps[6] := 'CATIA';
+  Apps[7] := 'Siemens NX';
   for I := 0 to GetArrayLength(Apps) - 1 do
   begin
     Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\integrations.ps1') +
@@ -324,12 +325,20 @@ function InitializeUninstall(): Boolean;
 var
   ExitCode: Integer;
 begin
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -Command "if (Get-Process -Name CNEXT -ErrorAction SilentlyContinue) { exit 1 }"',
-    '', SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
-  if not Result and not UninstallSilent then
-    MsgBox('Close CATIA before uninstalling Orbi Studio so its environment settings can be restored.',
-      mbError, MB_OK);
+  Result := True;
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -Command "if (Get-Process -Name CNEXT,ugraf -ErrorAction SilentlyContinue) { exit 1 }"',
+      '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+  begin
+    Result := False;
+    if not UninstallSilent then
+      MsgBox('Close CATIA and Siemens NX before uninstalling Orbi Studio so their integration settings can be restored.',
+        mbError, MB_OK);
+  end;
+  if Result then
+    Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -Command "Get-Process -Name OrbiStudio,OrbiRpcBridge -ErrorAction SilentlyContinue | Stop-Process -Force"',
+      '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -356,12 +365,18 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDataOrbi, TempDir: String;
   RemoveConfig: Boolean;
+  ExitCode: Integer;
 begin
-  if CurUninstallStep <> usUninstall then
+  if CurUninstallStep <> usPostUninstall then
     Exit;
 
   RemoveNavlibFromKiCad;
   RemoveManagedIntegrations;
+
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -Command "Get-Process -Name OrbiStudio,OrbiRpcBridge -ErrorAction SilentlyContinue | Stop-Process -Force"',
+      '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Log('Verified Orbi processes stopped after integration cleanup.');
 
   TempDir := GetEnv('TEMP');
   if TempDir <> '' then

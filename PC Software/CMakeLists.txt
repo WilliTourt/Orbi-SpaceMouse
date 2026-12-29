@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 1.7.2 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.7.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -209,45 +209,16 @@ target_compile_options(OrbiFusionNavlib PRIVATE /utf-8)
 target_link_libraries(OrbiFusionNavlib PRIVATE winmm user32)
 add_dependencies(OrbiStudio OrbiFusionNavlib OrbiRpcBridge)
 install(TARGETS OrbiFusionNavlib RUNTIME DESTINATION plugins/fusion)
-
-# 自检工具：不需要 KiCad、不需要真设备
-add_executable(OrbiNavlibTest src/tools/navlibtest/navlibtest.cpp)
-target_compile_definitions(OrbiNavlibTest PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-)
-target_compile_options(OrbiNavlibTest PRIVATE /utf-8 /W3)
-add_dependencies(OrbiNavlibTest OrbiNavlib)
-
-# Bambu Studio 那条原生路（Raw Input + VID/PID + 7/13 字节报文）的验证工具
-add_executable(OrbiBambuProbe src/tools/bambuprobe/bambuprobe.cpp)
-target_compile_definitions(OrbiBambuProbe PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-)
-target_compile_options(OrbiBambuProbe PRIVATE /utf-8 /W3)
-
-# ============================================================
-#  OrbiTdxProbe —— 兼容层验收工具
-# ============================================================
-add_executable(OrbiTdxProbe src/tools/tdxprobe/tdxprobe.cpp)
-target_include_directories(OrbiTdxProbe PRIVATE src/compat/tdxinput)
-target_compile_definitions(OrbiTdxProbe PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-)
-target_link_libraries(OrbiTdxProbe PRIVATE ole32 oleaut32)
-target_compile_options(OrbiTdxProbe PRIVATE /utf-8 /W3)
-
-# ============================================================
-#  OrbiExoDrive —— 从外面遥控 CAD
-#
-#  不进目标进程、不写插件。连上已经开着的 SolidWorks，
-#  用它的自动化接口驱动视图。崩不了对方。
-# ============================================================
-add_executable(OrbiExoDrive src/tools/exodrive/exodrive.cpp)
-target_compile_definitions(OrbiExoDrive PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-)
-target_link_libraries(OrbiExoDrive PRIVATE ole32 oleaut32)
-target_compile_options(OrbiExoDrive PRIVATE /utf-8 /W3)
+add_library(OrbiNX SHARED src/plugins/nx/OrbiNX.c)
+set_target_properties(OrbiNX PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "OrbiNX"
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/nx/ugii_dir/v2312/startup")
+target_compile_options(OrbiNX PRIVATE /O2 /W3)
+target_link_libraries(OrbiNX PRIVATE user32)
+add_dependencies(OrbiStudio OrbiNX)
+install(TARGETS OrbiNX RUNTIME DESTINATION plugins/nx/ugii_dir/v2312/startup)
 
 # Stage the Windows desktop distribution for the installer.
 install(TARGETS OrbiStudio OrbiSolidWorks OrbiTdxShim OrbiNavlib RUNTIME DESTINATION .)
