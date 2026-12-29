@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 1.7.1 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.7.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +14,20 @@ list(PREPEND CMAKE_PREFIX_PATH "${QT_ROOT}")
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Concurrent Network)
 qt_standard_project_setup()
+
+# CATIA V5 uses the local Magellan RPC protocol.
+add_executable(OrbiRpcBridge
+    src/bridge/bridge.cpp
+    src/bridge/controller_s.c
+)
+target_include_directories(OrbiRpcBridge PRIVATE src/bridge)
+target_compile_definitions(OrbiRpcBridge PRIVATE _WIN32_WINNT=0x0600)
+target_compile_options(OrbiRpcBridge PRIVATE /utf-8)
+target_link_libraries(OrbiRpcBridge PRIVATE rpcrt4 advapi32 user32)
+set_target_properties(OrbiRpcBridge PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/catia"
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+install(TARGETS OrbiRpcBridge RUNTIME DESTINATION plugins/catia)
 
 # ============================================================
 #  OrbiCore —— 纯 C++/Win32，零 Qt 依赖
@@ -193,7 +207,7 @@ set_target_properties(OrbiFusionNavlib PROPERTIES
 target_include_directories(OrbiFusionNavlib PRIVATE ${FUSION_NAVLIB_DIR} ${FUSION_NAVLIB_DIR}/navlib)
 target_compile_options(OrbiFusionNavlib PRIVATE /utf-8)
 target_link_libraries(OrbiFusionNavlib PRIVATE winmm user32)
-add_dependencies(OrbiStudio OrbiFusionNavlib)
+add_dependencies(OrbiStudio OrbiFusionNavlib OrbiRpcBridge)
 install(TARGETS OrbiFusionNavlib RUNTIME DESTINATION plugins/fusion)
 
 # 自检工具：不需要 KiCad、不需要真设备

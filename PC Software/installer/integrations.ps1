@@ -63,6 +63,60 @@ function Is-FusionNavlib([string]$Path) {
     $text = [Text.Encoding]::ASCII.GetString($bytes)
     return $text.StartsWith('MZ') -and $text.Contains('fusion-navlib.log') -and $text.Contains('NlCreate')
 }
+function Is-CatiaBridge([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 4096 -or $bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a) { return $false }
+    $ascii = [Text.Encoding]::ASCII.GetString($bytes)
+    $unicode = [Text.Encoding]::Unicode.GetString($bytes)
+    return (($ascii + $unicode).Contains('Magellan3DController') -and
+        ($ascii + $unicode).Contains('MAGELLAN_3D_CONTROLLER'))
+}
+function Find-CatiaEnvironment([string]$Executable) {
+    $installRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Executable)))
+    $shortcutRoots = @(
+        (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+        (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'),
+        ([Environment]::GetFolderPath('Desktop')),
+        ([Environment]::GetFolderPath('CommonDesktopDirectory'))
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) }
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($root in $shortcutRoots) {
+        foreach ($shortcut in Get-ChildItem -LiteralPath $root -Filter '*.lnk' -File -Recurse -ErrorAction SilentlyContinue) {
+            try {
+                $link = $shell.CreateShortcut($shortcut.FullName)
+                $args = [string]$link.Arguments
+                $linkTarget = [string]$link.TargetPath
+            } catch { continue }
+            if (!$linkTarget -or !([IO.Path]::GetFullPath($linkTarget).StartsWith(
+                [IO.Path]::GetFullPath($installRoot).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) { continue }
+            $envDirMatch = [regex]::Match($args, '(?i)(?:^|\s)-direnv\s+(?:"([^"]+)"|(\S+))')
+            $envNameMatch = [regex]::Match($args, '(?i)(?:^|\s)-env\s+(?:"([^"]+)"|(\S+))')
+            if (!$envDirMatch.Success -or !$envNameMatch.Success) { continue }
+            $envDir = if ($envDirMatch.Groups[1].Success) { $envDirMatch.Groups[1].Value } else { $envDirMatch.Groups[2].Value }
+            $envName = if ($envNameMatch.Groups[1].Success) { $envNameMatch.Groups[1].Value } else { $envNameMatch.Groups[2].Value }
+            $candidate = Join-Path $envDir "$envName.txt"
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return [IO.Path]::GetFullPath($candidate) }
+        }
+    }
+    $envDirs = @(
+        $env:CATEnvDir,
+        (Join-Path $env:APPDATA 'DassaultSystemes\CATEnv'),
+        (Join-Path $env:ProgramData 'DassaultSystemes\CATEnv'),
+        (Join-Path $env:ProgramFiles 'Dassault Systemes\CATEnv'),
+        (Join-Path (Split-Path -Parent $installRoot) 'CATEnv')
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique
+    foreach ($dir in $envDirs) {
+        foreach ($candidate in Get-ChildItem -LiteralPath $dir -Filter '*.txt' -File -ErrorAction SilentlyContinue) {
+            $text = [IO.File]::ReadAllText($candidate.FullName)
+            $pathMatch = [regex]::Match($text, '(?im)^\s*CATInstallPath\s*=\s*"?([^"\r\n]+)')
+            if ($pathMatch.Success -and [IO.Path]::GetFullPath($pathMatch.Groups[1].Value.Trim()) -ieq [IO.Path]::GetFullPath($installRoot)) {
+                return $candidate.FullName
+            }
+        }
+    }
+    return ''
+}
 function Find-Exe([string]$Location, [string]$Name) {
     if (!$Location) { return '' }
     $Location = [Environment]::ExpandEnvironmentVariables($Location.Trim('"'))
@@ -70,7 +124,9 @@ function Find-Exe([string]$Location, [string]$Name) {
         if ([IO.Path]::GetFileName($Location) -ieq $Name) { return [IO.Path]::GetFullPath($Location) }
         return ''
     }
-    foreach ($relative in @($Name, "bin\$Name")) {
+    $relativePaths = @($Name, "bin\$Name")
+    if ($Name -ieq 'CNEXT.exe') { $relativePaths += @('win_b64\code\bin\CNEXT.exe', 'code\bin\CNEXT.exe', 'intel_a\code\bin\CNEXT.exe') }
+    foreach ($relative in $relativePaths) {
         $p = Join-Path $Location $relative
         if (Test-Path -LiteralPath $p -PathType Leaf) { return [IO.Path]::GetFullPath($p) }
     }
@@ -117,6 +173,7 @@ function Detect-Exe([string]$Name) {
         'Photoshop' { @('Adobe\Adobe Photoshop*\Photoshop.exe') }
         'Premiere Pro' { @('Adobe\Adobe Premiere Pro*\Adobe Premiere Pro.exe') }
         'Fusion' { @('Autodesk\webdeploy\production\*\Fusion360.exe', 'Autodesk\webdeploy\production\*\Fusion\Fusion.exe', 'Autodesk\webdeploy\production\*\FusionLauncher.exe') }
+        'CATIA' { @('Dassault Systemes\*\win_b64\code\bin\CNEXT.exe', 'CATIA\win_b64\code\bin\CNEXT.exe', 'CATIA*\win_b64\code\bin\CNEXT.exe') }
     }
     foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
         foreach ($prefix in @('', 'Program Files', 'Program Files (x86)')) {
@@ -131,13 +188,13 @@ function Detect-Exe([string]$Name) {
 }
 
 try {
-    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro', 'Photoshop', 'Premiere Pro', 'Fusion')) { throw 'Unsupported application.' }
+    if ($Application -notin @('SolidWorks', 'KiCad', 'Blender', 'LCEDA Pro', 'Photoshop', 'Premiere Pro', 'Fusion', 'CATIA')) { throw 'Unsupported application.' }
     if ($Action -notin @('Status', 'Install', 'Remove')) { throw 'Action must be Status, Install or Remove.' }
     if (!$PayloadDir) { $PayloadDir = $PSScriptRoot }
     $PayloadDir = [IO.Path]::GetFullPath($PayloadDir)
     $lm = Open-Base 'LocalMachine'
     $cu = Open-Base 'CurrentUser'
-    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } 'Photoshop' { 'Photoshop.exe' } 'Premiere Pro' { 'Adobe Premiere Pro.exe' } 'Fusion' { 'Fusion360.exe' } }
+    $exeName = switch ($Application) { 'SolidWorks' { 'SLDWORKS.exe' } 'KiCad' { 'kicad.exe' } 'Blender' { 'blender.exe' } 'LCEDA Pro' { 'lceda-pro.exe' } 'Photoshop' { 'Photoshop.exe' } 'Premiere Pro' { 'Adobe Premiere Pro.exe' } 'Fusion' { 'Fusion360.exe' } 'CATIA' { 'CNEXT.exe' } }
     $userVersion = ''
     if ($Application -eq 'Blender' -and $Target -and (Test-Path -LiteralPath $Target -PathType Container)) {
         $full = [IO.Path]::GetFullPath($Target).TrimEnd('\')
@@ -276,6 +333,18 @@ try {
             $result.message = if ($result.installed) { 'Orbi add-in is registered in the 64-bit registry with startup enabled for this user. Restart SolidWorks.' } elseif ($Action -eq 'Remove') { 'Orbi SolidWorks registration removed.' } else { 'Orbi registry entries, registered DLL or current-user startup are missing or invalid.' }
         }
         'Blender' {
+            $statePath = Join-Path $env:APPDATA 'Orbi\integration-blender.json'
+            $state = $null
+            if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+                try { $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json }
+                catch { throw 'Blender integration state is invalid.' }
+            }
+            if (!$Target -and !$userVersion -and $state.userVersion -and
+                (Test-Path -LiteralPath $state.userVersion -PathType Container)) {
+                $userVersion = [IO.Path]::GetFullPath($state.userVersion)
+                $result.detected = $true
+                $result.programPath = $userVersion
+            }
             if (!$userVersion -and $exe) {
                 $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
                 $version = ''
@@ -296,6 +365,9 @@ try {
             $backup = "$addon.orbibak"
             $result.path = $addon
             if ($Action -eq 'Install') {
+                if ($state -and $state.userVersion -and ($state.userVersion -ine $userVersion)) {
+                    throw 'A Blender integration for another user version exists. Remove it before selecting another version.'
+                }
                 $zipPath = Join-Path $PayloadDir 'plugins\blender\Orbi-3D-Mouse.zip'
                 if (!(Test-Path -LiteralPath $zipPath)) { $zipPath = Join-Path $PayloadDir 'Orbi-3D-Mouse.zip' }
                 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -336,6 +408,11 @@ try {
                     Remove-Item -LiteralPath $addon -Recurse -Force
                 }
                 if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $addon }
+                if (Test-Path -LiteralPath $statePath) { Remove-Item -LiteralPath $statePath -Force }
+            }
+            if ($Action -eq 'Install') {
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $statePath)
+                [IO.File]::WriteAllText($statePath, (@{ userVersion = $userVersion } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
             }
             $result.installed = [bool](Is-Addon $addon)
             $result.message = if ($Action -eq 'Remove') { 'Orbi addon removed and any prior addon restored. Restart Blender.' } elseif ($result.installed) { 'Orbi addon files are present. Restart Blender and enable Orbi 3D Mouse in Preferences > Add-ons. Enablement cannot be verified by this helper.' } else { 'Orbi addon files are absent from the selected Blender user version.' }
@@ -345,6 +422,13 @@ try {
             $result.message = if ($result.detected) { 'LCEDA Pro extension is available in the Orbi installation. Import it from Extension Manager.' } else { 'LCEDA Pro was not detected. The extension can still be imported manually.' }
         }
         { $_ -in 'Photoshop', 'Premiere Pro' } {
+            $stateName = if ($Application -eq 'Photoshop') { 'integration-photoshop.json' } else { 'integration-premiere.json' }
+            $statePath = Join-Path $env:APPDATA "Orbi\$stateName"
+            $state = $null
+            if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+                try { $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json }
+                catch { throw 'Adobe integration state is invalid.' }
+            }
             $pluginId = if ($Application -eq 'Photoshop') { 'com.orbi.photoshop.navigation' } else { 'com.orbi.premiere.navigation' }
             $packageName = if ($Application -eq 'Photoshop') { 'Orbi-Photoshop.ccx' } else { 'Orbi-Premiere-Pro.ccx' }
             $minimum = if ($Application -eq 'Photoshop') { [version]'25.0.0' } else { [version]'25.6.0' }
@@ -358,7 +442,16 @@ try {
             } else {
                 Join-Path $env:APPDATA "Adobe\UXP\Plugins\External\$($pluginId)_1.0.0"
             }
+            if (!$Target -and $state.pluginRoot) { $pluginRoot = [IO.Path]::GetFullPath($state.pluginRoot) }
+            if (!$result.detected -and $state.programPath -and (Test-Path -LiteralPath $state.programPath -PathType Leaf)) {
+                $result.detected = $true
+                $result.programPath = $state.programPath
+            }
             $files = @('manifest.json', 'index.html', 'index.js')
+            if ($Action -eq 'Install' -and $state.pluginRoot -and $pluginRoot -and
+                ([IO.Path]::GetFullPath($state.pluginRoot) -ine [IO.Path]::GetFullPath($pluginRoot))) {
+                throw 'An Adobe integration for another installation exists. Remove it before selecting another version.'
+            }
             $owned = $false
             if ($pluginRoot -and (Test-Path -LiteralPath $pluginRoot)) {
                 $folder = Get-Item -LiteralPath $pluginRoot -Force
@@ -396,6 +489,8 @@ try {
                 foreach ($file in $files) {
                     [IO.File]::WriteAllText((Join-Path $pluginRoot $file), $contents[$file])
                 }
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $statePath)
+                [IO.File]::WriteAllText($statePath, (@{ pluginRoot = $pluginRoot; programPath = $exe } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
                 $owned = $true
             } elseif ($Action -eq 'Remove' -and $owned) {
                 foreach ($file in $files) {
@@ -403,6 +498,7 @@ try {
                     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
                 }
                 [IO.Directory]::Delete($pluginRoot)
+                if (Test-Path -LiteralPath $statePath) { Remove-Item -LiteralPath $statePath -Force }
                 $owned = $false
             }
             $result.installed = $owned -and (Test-Path -LiteralPath (Join-Path $pluginRoot 'index.js') -PathType Leaf) -and
@@ -413,12 +509,27 @@ try {
                 else { 'Orbi Adobe plugin files are not installed.' }
         }
         'Fusion' {
-            if (!$exe) {
+            $statePath = Join-Path $env:APPDATA 'Orbi\integration-fusion.json'
+            $state = $null
+            if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+                try { $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json }
+                catch { throw 'Fusion integration state is invalid.' }
+            }
+            $dll = ''
+            if (!$Target -and $state.dllPath -and
+                ((Test-Path -LiteralPath $state.dllPath) -or (Test-Path -LiteralPath "$($state.dllPath).orbi-fusion-original"))) {
+                $dll = [IO.Path]::GetFullPath($state.dllPath)
+            }
+            if (!$exe -and $state.programPath -and (Test-Path -LiteralPath $state.programPath -PathType Leaf)) {
+                $result.detected = $true
+                $result.programPath = $state.programPath
+            }
+            if (!$exe -and !$dll) {
                 if ($Action -ne 'Status') { throw 'Fusion was not detected. Select Fusion360.exe.' }
                 $result.message = 'Fusion was not detected. Select Fusion360.exe.'
                 break
             }
-            $dll = Join-Path (Split-Path -Parent $exe) 'TDxNavLib.dll'
+            if (!$dll) { $dll = Join-Path (Split-Path -Parent $exe) 'TDxNavLib.dll' }
             $backup = "$dll.orbi-fusion-original"
             $source = Join-Path $PayloadDir 'plugins\fusion\TDxNavLib.dll'
             $result.path = $dll
@@ -435,6 +546,9 @@ try {
                 }
             }
             if ($Action -eq 'Install') {
+                if ($state -and $state.dllPath -and ($state.dllPath -ine $dll)) {
+                    throw 'A Fusion integration for another installation exists. Remove it before selecting another version.'
+                }
                 if (!(Is-FusionNavlib $source)) { throw 'Fusion navigation DLL payload is missing or invalid.' }
                 if (!$owned -and (Test-Path -LiteralPath $backup)) { throw 'Fusion DLL conflicts with its existing backup.' }
                 $stage = "$dll.orbi-$([guid]::NewGuid().ToString('N')).tmp"
@@ -450,6 +564,8 @@ try {
                     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage }
                 }
                 $owned = $true
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $statePath)
+                [IO.File]::WriteAllText($statePath, (@{ dllPath = $dll; programPath = $exe } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
             } elseif ($Action -eq 'Remove') {
                 if (!$owned -and (Test-Path -LiteralPath $dll)) { throw 'Fusion DLL ownership could not be verified.' }
                 if (Test-Path -LiteralPath $backup) {
@@ -459,11 +575,80 @@ try {
                     Remove-Item -LiteralPath $dll
                 }
                 $owned = $false
+                if (Test-Path -LiteralPath $statePath) { Remove-Item -LiteralPath $statePath -Force }
             }
             $result.installed = $owned
             $result.message = if ($owned) { 'Orbi Fusion navigation DLL is installed. Restart Fusion.' }
                 elseif ($Action -eq 'Remove') { 'Orbi Fusion navigation DLL removed.' }
                 else { 'Orbi Fusion navigation DLL is not installed.' }
+        }
+        'CATIA' {
+            $statePath = Join-Path $env:APPDATA 'Orbi\integrations-catia.json'
+            $bridge = Join-Path $PayloadDir 'plugins\catia\OrbiRpcBridge.exe'
+            $state = $null
+            if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+                try { $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json }
+                catch { throw 'CATIA integration state is invalid. Keep the backup and inspect it before retrying.' }
+            }
+            if (!$exe -and $state -and $state.programPath -and (Test-Path -LiteralPath $state.programPath -PathType Leaf)) {
+                $exe = [IO.Path]::GetFullPath($state.programPath)
+                $result.detected = $true
+                $result.programPath = $exe
+            }
+            $result.path = $bridge
+            $installed = [bool]($state -and (Is-CatiaBridge $bridge) -and
+                $state.envPath -and (Test-Path -LiteralPath $state.envPath -PathType Leaf) -and
+                ([IO.File]::ReadAllText($state.envPath) -match '(?im)^\s*CATVRStartSpaceDaemon\s*=\s*1\s*$'))
+            if ($Action -ne 'Status' -and (Get-Process CNEXT -ErrorAction SilentlyContinue)) {
+                throw 'Close CATIA before changing its integration.'
+            }
+            if ($Action -eq 'Install') {
+                if (!$exe) { throw 'CATIA was not detected. Select CNEXT.exe or the CATIA installation directory.' }
+                if (!(Is-CatiaBridge $bridge)) { throw 'CATIA RPC bridge payload is missing or invalid. Repair Orbi Studio.' }
+                $service = Get-Service -Name 'Mgl3DCtlrRPCService' -ErrorAction SilentlyContinue
+                if (($service -and $service.Status -eq 'Running') -or (Get-Process 3DxService -ErrorAction SilentlyContinue)) {
+                    throw '3DxWare is using the CATIA controller channel. Exit 3DxWare and stop Mgl3DCtlrRPCService before installing.'
+                }
+                $envPath = Find-CatiaEnvironment $exe
+                if (!$envPath) { throw 'CATIA environment file was not found. Check the CATIA Start Menu shortcut has -env and -direnv arguments.' }
+                if ($state -and (($state.envPath -ine $envPath) -or ($state.programPath -ine $exe))) {
+                    throw 'A CATIA integration for another installation already exists. Remove it before selecting a different CATIA version.'
+                }
+                $backup = "$envPath.orbi-catia-bak"
+                if (!$state -and (Test-Path -LiteralPath $backup)) { throw 'A CATIA environment backup already exists. Resolve it before installing.' }
+                if (!$state) { Copy-Item -LiteralPath $envPath -Destination $backup }
+                $catiaEncoding = [Text.Encoding]::GetEncoding(28591)
+                $contents = [IO.File]::ReadAllText($envPath, $catiaEncoding)
+                $contents = [regex]::Replace($contents, '(?im)^\s*CATVRDoNotStartSpaceDaemon\s*=.*(?:\r?\n|$)', '')
+                if ($contents -notmatch '(?im)^\s*CATVRStartSpaceDaemon\s*=\s*1\s*$') {
+                    $contents = $contents.TrimEnd("`r", "`n") + "`r`nCATVRStartSpaceDaemon=1`r`n"
+                    [IO.File]::WriteAllText($envPath, $contents, $catiaEncoding)
+                }
+                $stateObject = [ordered]@{ programPath = $exe; envPath = $envPath; backupPath = $backup; bridgePath = $bridge }
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $statePath)
+                [IO.File]::WriteAllText($statePath, ($stateObject | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
+                $installed = $true
+            } elseif ($Action -eq 'Remove') {
+                if ($state) {
+                    if ($state.backupPath -and (Test-Path -LiteralPath $state.backupPath -PathType Leaf)) {
+                        Copy-Item -LiteralPath $state.backupPath -Destination $state.envPath -Force
+                        Remove-Item -LiteralPath $state.backupPath -Force
+                    } elseif ($state.envPath -and (Test-Path -LiteralPath $state.envPath -PathType Leaf)) {
+                        $contents = [IO.File]::ReadAllText($state.envPath, [Text.Encoding]::GetEncoding(28591))
+                        $contents = [regex]::Replace($contents, '(?im)^\s*CATVRStartSpaceDaemon\s*=\s*1\s*(?:\r?\n|$)', '')
+                        [IO.File]::WriteAllText($state.envPath, $contents, [Text.Encoding]::GetEncoding(28591))
+                    }
+                    Get-CimInstance Win32_Process -Filter "Name='OrbiRpcBridge.exe'" -ErrorAction SilentlyContinue |
+                        Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $state.bridgePath } |
+                        ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+                    Remove-Item -LiteralPath $statePath -Force
+                }
+                $installed = $false
+            }
+            $result.installed = $installed
+            $result.message = if ($Action -eq 'Remove') { 'Orbi CATIA bridge removed and the CATIA environment restored.' }
+                elseif ($installed) { 'Orbi CATIA bridge installed. Restart CATIA with Orbi Studio running.' }
+                else { 'Orbi CATIA bridge is not installed.' }
         }
     }
     $code = 0

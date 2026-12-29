@@ -40,10 +40,10 @@ public:
             : application == "WebSocket 桥接" ? "settings"
             : application == "Photoshop" ? "photoshop"
             : application == "Premiere Pro" ? "premiere"
-            : application == "Fusion" ? "fusion" : "lceda";
+            : application == "Fusion" ? "fusion" : application == "CATIA" ? "catia" : "lceda";
         const bool adobe = application == "Photoshop" || application == "Premiere Pro";
         const QString iconExtension = application == "WebSocket 桥接" ? ".svg"
-            : application == "Fusion" ? ".ico" : ".png";
+            : (application == "Fusion" || application == "CATIA") ? ".ico" : ".png";
         m_icon->setPixmap(QIcon(":/art/" + iconName + iconExtension).pixmap(22, 22));
         m_icon->setFixedSize(24, 24);
         m_title = new QLabel(application);
@@ -97,12 +97,17 @@ public:
             hint->setWordWrap(true);
             layout->addWidget(hint);
         }
+        if (application == "CATIA") {
+            auto* hint = new QLabel("CATIA V5 使用本机 Magellan 桥接。请保持 Orbi Studio 运行，并确保 3DxWare 未占用 CATIA 控制器通道。");
+            hint->setWordWrap(true);
+            layout->addWidget(hint);
+        }
         if (application == "LCEDA Pro") {
             const bool bridge = QSettings().value("integrations/websocket/enabled",
                 QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool();
             m_status->setText(bridge ? "通道已开启" : "等待 WebSocket 通道");
             m_status->setStyleSheet(bridge ? "font-weight:700;color:#21864a;" : "font-weight:700;color:#a66a00;");
-            auto* hint = new QLabel("在 LCEDA Pro 扩展管理器中启用 Orbi 3D Mouse，并允许外部交互。扩展与 WebSocket 总开关都就绪后即可使用。");
+            auto* hint = new QLabel("在 LCEDA Pro 扩展管理器中导入并启用 Orbi 3D Mouse，允许外部交互。移除时也请在 LCEDA 扩展管理器中删除已导入的扩展。");
             hint->setWordWrap(true);
             layout->addWidget(hint);
             return;
@@ -204,7 +209,7 @@ private:
                     auto message = result.value("message").toString();
                     if (message.isEmpty())
                         message = "操作未完成。请确认已授权，并关闭目标软件后重试。";
-                    finish(m_application == "Fusion" ? translatedMessage(message) : message);
+                    finish((m_application == "Fusion" || m_application == "CATIA") ? translatedMessage(message) : message);
                     return;
                 }
                 if (action != "Status") {
@@ -298,6 +303,36 @@ private:
             return "Fusion 导航 DLL 缺失或无效，请修复 Orbi Studio 安装。";
         if (message.startsWith("Close Fusion"))
             return "请完全退出 Fusion，再安装或移除导航 DLL。";
+        if (message.startsWith("Close CATIA"))
+            return "请完全退出 CATIA，再安装或移除桥接。";
+        if (message.startsWith("CATIA was not detected"))
+            return "未检测到 CATIA。请在选择程序中指定 CNEXT.exe 或 CATIA 安装目录。";
+        if (message.startsWith("CATIA environment file was not found"))
+            return "找不到 CATIA 环境配置文件。请确认 CATIA 开始菜单快捷方式带有 -env 和 -direnv 参数。";
+        if (message.startsWith("3DxWare is using"))
+            return "3DxWare 正占用 CATIA 控制器通道。请退出 3DxWare 并停止 Mgl3DCtlrRPCService 后重试。";
+        if (message.startsWith("Orbi CATIA bridge installed"))
+            return "Orbi CATIA 桥接已安装。请保持 Orbi Studio 运行，然后重启 CATIA。";
+        if (message.startsWith("Orbi CATIA bridge removed"))
+            return "Orbi CATIA 桥接已移除，CATIA 环境配置已恢复。";
+        if (message == "Orbi CATIA bridge is not installed.")
+            return "CATIA 桥接尚未安装。";
+        if (message.startsWith("CATIA RPC bridge payload"))
+            return "CATIA 桥接程序缺失，请修复 Orbi Studio 安装。";
+        if (message.startsWith("A CATIA integration for another installation"))
+            return "已为另一个 CATIA 版本安装桥接。请先移除原集成，再选择新的 CATIA 安装。";
+        if (message.startsWith("A Blender integration for another user version"))
+            return "已为另一个 Blender 用户版本安装插件。请先移除原集成，再选择新的版本。";
+        if (message.startsWith("An Adobe integration for another installation"))
+            return "已为另一个 Adobe 安装位置部署插件。请先移除原集成，再选择新的版本。";
+        if (message.startsWith("A Fusion integration for another installation"))
+            return "已为另一个 Fusion 安装位置部署导航 DLL。请先移除原集成，再选择新的版本。";
+        if (message.startsWith("Adobe integration state is invalid"))
+            return "Adobe 集成状态文件损坏，已保留插件文件，请检查安装目录后重试。";
+        if (message.startsWith("Blender integration state is invalid"))
+            return "Blender 集成状态文件损坏，已保留插件文件，请检查用户插件目录后重试。";
+        if (message.startsWith("Fusion integration state is invalid"))
+            return "Fusion 集成状态文件损坏，已保留导航 DLL 和备份，请检查安装目录后重试。";
         if (message.contains("Orbi Adobe plugin removed"))
             return "Orbi Adobe 插件文件已移除。";
         if (message.contains("Orbi Adobe plugin files are not installed"))
@@ -346,7 +381,7 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(6);
-    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "Fusion", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
+    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "Fusion", "CATIA", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
         cardsLayout->addWidget(new IntegrationCard(application, cards));
     layout->addWidget(cards);
     return page;

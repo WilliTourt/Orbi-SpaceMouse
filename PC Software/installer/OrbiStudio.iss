@@ -292,6 +292,46 @@ begin
           Log('Could not remove the Orbi-created driver version value.');
 end;
 
+procedure RemoveManagedIntegrations;
+var
+  Apps: array[0..6] of String;
+  I, ExitCode: Integer;
+  Params: String;
+begin
+  Apps[0] := 'SolidWorks';
+  Apps[1] := 'KiCad';
+  Apps[2] := 'Blender';
+  Apps[3] := 'Photoshop';
+  Apps[4] := 'Premiere Pro';
+  Apps[5] := 'Fusion';
+  Apps[6] := 'CATIA';
+  for I := 0 to GetArrayLength(Apps) - 1 do
+  begin
+    Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\integrations.ps1') +
+      '" -Application "' + Apps[I] + '" -Action Remove -PayloadDir "' + ExpandConstant('{app}') + '"';
+    if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '',
+        SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    begin
+      if ExitCode <> 0 then
+        Log('Integration cleanup returned ' + IntToStr(ExitCode) + ' for ' + Apps[I]);
+    end
+    else
+      Log('Could not launch integration cleanup for ' + Apps[I]);
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  ExitCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -Command "if (Get-Process -Name CNEXT -ErrorAction SilentlyContinue) { exit 1 }"',
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  if not Result and not UninstallSilent then
+    MsgBox('Close CATIA before uninstalling Orbi Studio so its environment settings can be restored.',
+      mbError, MB_OK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -321,6 +361,7 @@ begin
     Exit;
 
   RemoveNavlibFromKiCad;
+  RemoveManagedIntegrations;
 
   TempDir := GetEnv('TEMP');
   if TempDir <> '' then

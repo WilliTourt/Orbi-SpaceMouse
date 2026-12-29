@@ -91,7 +91,10 @@ private:
     static constexpr int photoshopProfile = 6;
     static constexpr int premiereProfile = 7;
     static constexpr int fusionProfile = 8;
-    static constexpr int profileCount = fusionProfile + 1;
+    static constexpr int catiaProfile = 9;
+    static constexpr int profileCount = catiaProfile + 1;
+    QProcess* m_catiaBridge = nullptr;
+    void syncCatiaBridge();
     int m_assign[profileCount][2] = {};
     int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
     orbi::core::AxisSettings m_settings[profileCount];

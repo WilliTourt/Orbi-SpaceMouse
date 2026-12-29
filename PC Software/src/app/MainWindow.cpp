@@ -512,7 +512,7 @@ const QStringList& actionNames() {
 }
 const QStringList& profileNames() {
     static const QStringList names={"通用","SolidWorks","Blender","KiCad","Bambu Studio","LCEDA Pro",
-                                    "Photoshop","Premiere Pro","Fusion"};
+                                    "Photoshop","Premiere Pro","Fusion","CATIA"};
     return names;
 }
 oc::KeyStroke shortcutStroke(QKeyCombination chord){
@@ -707,6 +707,10 @@ MainWindow::MainWindow(QWidget* parent)
     m_lcedaAxis.setSettings(m_settings[lcedaProfile]);
     activateProfile(0);
     goTo(0);
+    auto* catiaBridgeTimer = new QTimer(this);
+    connect(catiaBridgeTimer, &QTimer::timeout, this, &MainWindow::syncCatiaBridge);
+    catiaBridgeTimer->start(1500);
+    syncCatiaBridge();
     qApp->installEventFilter(this);
     auto* batteryTimer=new QTimer(this);
     connect(batteryTimer,&QTimer::timeout,this,&MainWindow::refreshBattery);
@@ -910,7 +914,37 @@ bool MainWindow::lcedaBridgeEnabled() const
 
 MainWindow::~MainWindow()
 {
+    if (m_catiaBridge && m_catiaBridge->state() != QProcess::NotRunning) {
+        m_catiaBridge->terminate();
+        if (!m_catiaBridge->waitForFinished(1200)) {
+            m_catiaBridge->kill();
+            m_catiaBridge->waitForFinished(1000);
+        }
+    }
     m_dev.close();
+}
+
+void MainWindow::syncCatiaBridge()
+{
+    const QString appData = qEnvironmentVariable("APPDATA");
+    const QString marker = appData + "/Orbi/integrations-catia.json";
+    const QString bridge = QCoreApplication::applicationDirPath() + "/plugins/catia/OrbiRpcBridge.exe";
+    const bool wanted = QFileInfo::exists(marker) && QFileInfo::exists(bridge);
+    if (!wanted) {
+        if (m_catiaBridge && m_catiaBridge->state() != QProcess::NotRunning)
+            m_catiaBridge->terminate();
+        return;
+    }
+    if (!m_catiaBridge)
+        m_catiaBridge = new QProcess(this);
+    if (m_catiaBridge->state() != QProcess::NotRunning)
+        return;
+    m_catiaBridge->setProgram(bridge);
+    m_catiaBridge->setArguments({"--cad-pid", "0", "--gain", "-36"});
+    m_catiaBridge->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags |= CREATE_NO_WINDOW;
+    });
+    m_catiaBridge->start();
 }
 
 void MainWindow::enableTray()
@@ -1137,8 +1171,9 @@ void MainWindow::onTick()
             const bool isPremiere = exe == "adobe premiere pro.exe";
             const bool isFusion = exe == "fusionlauncher.exe" || exe == "fusion.exe";
             const bool isFusion360 = exe == "fusion360.exe";
+            const bool isCatia = exe == "cnext.exe";
             // The extension drives the view while the bridge is listening.
-            const AppProfile* matched = isFusion || isFusion360 ||
+            const AppProfile* matched = isFusion || isFusion360 || isCatia ||
                 ((isLceda || isPhotoshop || isPremiere) && lcedaBridgeEnabled())
                 ? nullptr : m_apps.match(matchExe, title);
 
@@ -1159,6 +1194,7 @@ void MainWindow::onTick()
                              : isPhotoshop ? photoshopProfile
                              : isPremiere ? premiereProfile
                              : isFusion || isFusion360 ? fusionProfile
+                             : isCatia ? catiaProfile
                              : 0;
             if (active != m_activeProfile || (!matched && !m_currentApp.isEmpty())) {
                 m_currentApp.clear();
@@ -1445,9 +1481,9 @@ QWidget* MainWindow::buildTopBar()
     });
     auto* group=new QButtonGroup(this);
     const auto& names = profileNames();
-    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere","fusion"};
+    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere","fusion","catia"};
     // Display order is independent of the IDs used by saved profiles.
-    for (int i : {0, 1, fusionProfile, 2, 3, bambuProfile, lcedaProfile, photoshopProfile, premiereProfile}) {
+    for (int i : {0, 1, fusionProfile, catiaProfile, 2, 3, bambuProfile, lcedaProfile, photoshopProfile, premiereProfile}) {
         auto* button=new HoverButton;
         button->setObjectName("ProfileTab");
         button->setCheckable(true);
@@ -1457,7 +1493,7 @@ QWidget* MainWindow::buildTopBar()
             : names[i]);
         if(i)button->setIcon(QIcon(":/art/"+icons[i]+
             (i==photoshopProfile || i==premiereProfile ? ".png" :
-             i==fusionProfile ? ".ico" : ".png")));
+             (i==fusionProfile || i==catiaProfile) ? ".ico" : ".png")));
         else button->setText("通用");
         button->setIconSize(QSize(23,23));
         button->setMinimumSize(44,38);
