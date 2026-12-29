@@ -596,9 +596,12 @@ try {
                 $result.programPath = $exe
             }
             $result.path = $bridge
-            $installed = [bool]($state -and (Is-CatiaBridge $bridge) -and
-                $state.envPath -and (Test-Path -LiteralPath $state.envPath -PathType Leaf) -and
-                ([IO.File]::ReadAllText($state.envPath) -match '(?im)^\s*CATVRStartSpaceDaemon\s*=\s*1\s*$'))
+            $installed = [bool]($state -and (Is-CatiaBridge $bridge))
+            if ($installed -and $state.envPath -and (Test-Path -LiteralPath $state.envPath -PathType Leaf)) {
+                try {
+                    $installed = [IO.File]::ReadAllText($state.envPath, [Text.Encoding]::GetEncoding(28591)) -match '(?im)^\s*CATVRStartSpaceDaemon\s*=\s*1\s*$'
+                } catch { $installed = $false }
+            }
             if ($Action -ne 'Status' -and (Get-Process CNEXT -ErrorAction SilentlyContinue)) {
                 throw 'Close CATIA before changing its integration.'
             }
@@ -654,6 +657,9 @@ try {
     $code = 0
 } catch {
     $result.message = $_.Exception.Message
+    if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
+        $result.message += ' [' + $_.InvocationInfo.ScriptLineNumber + ']'
+    }
     $code = 1
 } finally {
     foreach ($b in $bases) { $b.Dispose() }

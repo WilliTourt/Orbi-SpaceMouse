@@ -278,7 +278,7 @@ private:
         if (message.contains("Orbi NavLib is absent"))
             return "未找到 Orbi 导航组件，或无法确认该文件属于 Orbi。";
         if (message.contains("Orbi addon files are present"))
-            return "Orbi 插件文件已安装。请在 blender 偏好设置的插件列表中启用 Orbi 3D Mouse。";
+            return "插件已安装。请在 blender 偏好设置的插件列表中启用 Orbi 3D Mouse。";
         if (message.contains("Orbi addon files are absent"))
             return "所选 Blender 用户版本中尚未安装 Orbi 插件文件。";
         if (message.contains("LCEDA Pro extension"))
@@ -310,7 +310,7 @@ private:
         if (message.startsWith("CATIA environment file was not found"))
             return "找不到 CATIA 环境配置文件。请确认 CATIA 开始菜单快捷方式带有 -env 和 -direnv 参数。";
         if (message.startsWith("3DxWare is using"))
-            return "3DxWare 正占用 CATIA 控制器通道。请退出 3DxWare 并停止 Mgl3DCtlrRPCService 后重试。";
+            return "3DxWare 正占用 CATIA 控制器通道。请完全停止 3DxWare 及其服务后重试。";
         if (message.startsWith("Orbi CATIA bridge installed"))
             return "Orbi CATIA 桥接已安装。请保持 Orbi Studio 运行，然后重启 CATIA。";
         if (message.startsWith("Orbi CATIA bridge removed"))
@@ -320,13 +320,13 @@ private:
         if (message.startsWith("CATIA RPC bridge payload"))
             return "CATIA 桥接程序缺失，请修复 Orbi Studio 安装。";
         if (message.startsWith("A CATIA integration for another installation"))
-            return "已为另一个 CATIA 版本安装桥接。请先移除原集成，再选择新的 CATIA 安装。";
+            return "已为另一个 CATIA 版本安装桥接。请先移除原集成，再重新部署。";
         if (message.startsWith("A Blender integration for another user version"))
-            return "已为另一个 Blender 用户版本安装插件。请先移除原集成，再选择新的版本。";
+            return "已为另一个 Blender 用户版本安装插件。请先移除原集成，再重新部署。";
         if (message.startsWith("An Adobe integration for another installation"))
-            return "已为另一个 Adobe 安装位置部署插件。请先移除原集成，再选择新的版本。";
+            return "已为另一个 Adobe 安装位置部署插件。请先移除原集成，再重新部署。";
         if (message.startsWith("A Fusion integration for another installation"))
-            return "已为另一个 Fusion 安装位置部署导航 DLL。请先移除原集成，再选择新的版本。";
+            return "已为另一个 Fusion 安装位置部署集成。请先移除原集成，再重新部署。";
         if (message.startsWith("Adobe integration state is invalid"))
             return "Adobe 集成状态文件损坏，已保留插件文件，请检查安装目录后重试。";
         if (message.startsWith("Blender integration state is invalid"))
@@ -357,7 +357,7 @@ private:
             return "Orbi KiCad 集成已移除，原有导航文件已恢复。";
         if (message.contains("Invalid") || message.contains("must be"))
             return "所选程序路径无效，请重新选择对应软件的程序或安装目录。";
-        return "集成检测或操作失败。请检查所选软件路径、安装状态和权限，然后重试。";
+        return "集成检测或操作失败。请关闭目标软件、检查程序路径，然后重试。";
     }
 
     QString m_application;
