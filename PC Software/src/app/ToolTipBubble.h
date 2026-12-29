@@ -7,6 +7,7 @@
 #include <QHelpEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QScreen>
 #include <QTextLayout>
 #include <memory>
@@ -61,11 +62,22 @@ public:
         QFont bubbleFont = QApplication::font();
         bubbleFont.setPixelSize(qMax(11, bubbleFont.pixelSize() - 2));
         setFont(bubbleFont);
-        const QRect targetRect(m_anchor->mapToGlobal(QPoint(0, 0)), m_anchor->size());
+        QRect targetRect(m_anchor->mapToGlobal(QPoint(0, 0)), m_anchor->size());
+        const bool cardPath = m_anchor->property("tooltipPlacement").toString() == "cardLeft";
+        if (cardPath) {
+            m_placement = Placement::Left;
+            targetRect.setLeft(m_anchor->parentWidget()->mapToGlobal(QPoint()).x());
+        }
         auto* screenAt = QGuiApplication::screenAt(targetRect.center());
         const QRect screen = screenAt ? screenAt->availableGeometry()
                                       : QRect(targetRect.center() - QPoint(400, 300), QSize(800, 600));
-        constexpr int maxTextWidth = 360;
+        int maxTextWidth = 360;
+        if (cardPath) {
+            const int available = targetRect.left() - screen.left() - anchorGap
+                                  - tailDepth() - 2 * horizontalPadding - 5;
+            if (available >= 80)
+                maxTextWidth = qMin(maxTextWidth, available);
+        }
         m_layout = std::make_unique<QTextLayout>(QString(m_text).replace(QLatin1Char('\n'),
                                                                       QChar::LineSeparator),
                                                  font(), this);
@@ -202,7 +214,7 @@ private:
     }
 
     QWidget* m_target = nullptr;
-    QWidget* m_anchor = nullptr;
+    QPointer<QWidget> m_anchor;
     QString m_text;
     std::unique_ptr<QTextLayout> m_layout;
     Placement m_placement = Placement::Below;
@@ -241,7 +253,7 @@ protected:
             bubble->hideBubble();
         if (event->type() == QEvent::MouseMove && !bubble->pointerOverAnchor())
             bubble->hideBubble();
-        if (event->type() == QEvent::MouseButtonPress)
+        if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel)
             bubble->hideBubble();
         return QObject::eventFilter(watched, event);
     }

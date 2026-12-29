@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OrbiStudio VERSION 1.7.3 LANGUAGES C CXX)
+project(OrbiStudio VERSION 1.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,6 +66,8 @@ qt_add_executable(OrbiStudio WIN32
     src/app/UpdateCheck.cpp
     src/app/AppProfiles.cpp
     src/app/ApplicationIntegrations.cpp
+    src/app/SoftwareBar.cpp
+    src/app/SoftwareBar.h
     src/app/MainWindow.cpp
     src/app/MainWindow.h
     src/app/GlView.cpp

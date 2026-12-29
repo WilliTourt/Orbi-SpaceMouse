@@ -1,5 +1,6 @@
 #include "HoverButton.h"
 #include "MainWindow.h"
+#include "SoftwareBar.h"
 #include "ApplicationIntegrations.h"
 #include <QPainterPath>
 #include <QStackedLayout>
@@ -1481,33 +1482,17 @@ QWidget* MainWindow::buildTopBar()
     connect(m_hostMapping, &QCheckBox::toggled, this, [this](bool enabled){
         m_mapping.setEnabled(enabled);
     });
-    auto* group=new QButtonGroup(this);
-    const auto& names = profileNames();
-    const QStringList icons={"","solidworks","blender","kicad","bambu-studio","lceda","photoshop","premiere","fusion","catia","nx"};
-    // Display order is independent of the IDs used by saved profiles.
-    for (int i : {0, 1, fusionProfile, catiaProfile, nxProfile, 2, 3, bambuProfile, lcedaProfile, photoshopProfile, premiereProfile}) {
-        auto* button=new HoverButton;
-        button->setObjectName("ProfileTab");
-        button->setCheckable(true);
-        button->setAccessibleName(names[i]);
-        button->setToolTip(i == bambuProfile
-            ? QStringLiteral("在视图空白处按住左键并倾斜摇杆以旋转，按住中键并推杆以平移。松开中键后用 Z 轴缩放。")
-            : names[i]);
-        if(i)button->setIcon(QIcon(":/art/"+icons[i]+
-            (i==photoshopProfile || i==premiereProfile ? ".png" :
-             (i==fusionProfile || i==catiaProfile) ? ".ico" : ".png")));
-        else button->setText("通用");
-        button->setIconSize(QSize(23,23));
-        button->setMinimumSize(44,38);
-        apps->addWidget(button);
-        group->addButton(button,i);
-    }
-    group->button(0)->setChecked(true);
-    connect(group,&QButtonGroup::idClicked,this,[this](int i){
-        if(m_editProfile==i)return;
-        if(m_page==0)static_cast<FrameFade*>(m_viewsFade)->capture();
-        else static_cast<FrameFade*>(m_detailFade)->capture();
-        m_editProfile=i;
+    m_softwareBar = new SoftwareBar(w);
+    m_softwareBar->setCurrentProfile(m_editProfile);
+    apps->addWidget(m_softwareBar, 0, Qt::AlignVCenter);
+    connect(m_softwareBar, &SoftwareBar::profileSelected, this, [this](int i) {
+        if (m_editProfile == i)
+            return;
+        if (m_page == 0)
+            static_cast<FrameFade*>(m_viewsFade)->capture();
+        else
+            static_cast<FrameFade*>(m_detailFade)->capture();
+        m_editProfile = i;
         goTo(m_page);
     });
     auto* viewControls=new QWidget;
@@ -2318,6 +2303,10 @@ void MainWindow::applyTheme(bool dark){
     glow.setAlpha(88);
     QColor wash=glow;
     wash.setAlpha(0);
+    QColor cardHover = palette.color(QPalette::Highlight);
+    cardHover.setAlpha(dark ? 48 : 30);
+    css += QString("QPushButton#Command[integrationAction=true]:hover {background-color:%1;}")
+               .arg(cardHover.name(QColor::HexArgb));
     css+=QString("QLabel#WindowWordmark {font-size:13px;font-weight:500;color:%4;}"
                  "QPushButton#NavBtn {text-align:left;background:transparent;border:0;border-left:3px solid transparent;padding:12px 16px;font-size:16px;font-weight:700;}"
                  "QPushButton#NavBtn:hover,QPushButton#NavBtn:checked {color:%1;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %2,stop:0.88 %3,stop:1 %3);}"

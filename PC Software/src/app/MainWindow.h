@@ -39,6 +39,8 @@ class QTcpServer;
 class QTcpSocket;
 class QSystemTrayIcon;
 
+class SoftwareBar;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -106,6 +108,7 @@ private:
     bool m_managementLayout=false;
     QWidget* configPage(bool lighting);
     QWidget *m_sidebar=nullptr, *m_profiles=nullptr, *m_footer=nullptr;
+    SoftwareBar* m_softwareBar=nullptr;
     QWidget* m_axisReset = nullptr;
     QLabel* m_axisResetHint = nullptr;
     QCheckBox* m_hostMapping=nullptr;

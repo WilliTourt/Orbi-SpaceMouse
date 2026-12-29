@@ -7,140 +7,384 @@
 #include <QCoreApplication>
 #include <QApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QIcon>
+#include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
+#include <QResizeEvent>
 #include <QSettings>
 #include <QCheckBox>
+#include <QSizePolicy>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <functional>
+#include <memory>
 
 namespace {
 
-class IntegrationCard final : public QWidget
+enum class Tone { Green, Yellow, Red };
+
+struct ToneColors
+{
+    QColor from;
+    QColor to;
+    QColor accent;
+};
+
+ToneColors toneColors(Tone tone)
+{
+    const bool dark = qApp->property("darkTheme").toBool();
+    if (dark) {
+        if (tone == Tone::Green)
+            return {QColor("#1E4D3C"), QColor("#22332D"), QColor("#79DFAD")};
+        if (tone == Tone::Yellow)
+            return {QColor("#57441F"), QColor("#302B21"), QColor("#F5C451")};
+        return {QColor("#5B2B2F"), QColor("#332528"), QColor("#FF8E8E")};
+    }
+    if (tone == Tone::Green)
+        return {QColor("#DDF4E7"), QColor("#F5FBF7"), QColor("#147A4D")};
+    if (tone == Tone::Yellow)
+        return {QColor("#FFF0C7"), QColor("#FFFAEB"), QColor("#996100")};
+    return {QColor("#FFE0DE"), QColor("#FFF6F5"), QColor("#B33636")};
+}
+
+QString normalizedHint(QString text)
+{
+    text.replace('\n', ' ');
+    text.replace('\r', ' ');
+    return text.trimmed();
+}
+
+int displayUnits(const QString& text)
+{
+    int units = 0;
+    for (const QChar ch : text)
+        units += ch.unicode() <= 0x7F ? 1 : 2;
+    return units;
+}
+
+QString clampDisplayUnits(const QString& input, int maxUnits = 76)
+{
+    const QString text = normalizedHint(input);
+    if (displayUnits(text) <= maxUnits)
+        return text;
+    const int limit = maxUnits - 3;
+    QString result;
+    int units = 0;
+    for (const QChar ch : text) {
+        const int width = ch.unicode() <= 0x7F ? 1 : 2;
+        if (units + width > limit)
+            break;
+        result.append(ch);
+        units += width;
+    }
+    return result + QStringLiteral("...");
+}
+
+QString assetPathForApplication(const QString& application)
+{
+    const QString name = application == "SolidWorks" ? "solidworks"
+        : application == "KiCad" ? "kicad" : application == "Blender" ? "blender"
+        : application == "Bambu Studio" ? "bambu-studio"
+        : application == "Photoshop" ? "photoshop"
+        : application == "Premiere Pro" ? "premiere"
+        : application == "Fusion" ? "fusion" : application == "CATIA" ? "catia"
+        : application == "Siemens NX" ? "nx" : "lceda";
+    const QString extension = (application == "Fusion" || application == "CATIA") ? ".ico" : ".png";
+    return QStringLiteral(":/art/") + name + extension;
+}
+
+QString defaultHintFor(const QString& application)
+{
+    if (application == "SolidWorks") return QStringLiteral("安装后请在 SolidWorks 的插件菜单中启用 Orbi 3D Mouse。");
+    if (application == "Fusion") return QStringLiteral("安装后重启 Fusion，Orbi Studio 需保持运行。");
+    if (application == "CATIA") return QStringLiteral("首次安装会停止 3DxWare 接管通道，请保持 Studio 运行。");
+    if (application == "Siemens NX") return QStringLiteral("使用 NXOpen 原子视图接口；安装前退出 NX，安装后重启。");
+    if (application == "KiCad") return QStringLiteral("安装后重启 KiCad；Orbi Studio 需保持运行。");
+    if (application == "Blender") return QStringLiteral("安装后在 Blender 偏好设置的插件列表中启用 Orbi。");
+    if (application == "Photoshop") return QStringLiteral("安装后重启 Photoshop，并保持上方 WebSocket 桥接开启。");
+    if (application == "Premiere Pro") return QStringLiteral("安装后重启 Premiere，并从 UXP 插件菜单打开 Orbi 面板。");
+    if (application == "LCEDA Pro") return QStringLiteral("在扩展管理器中启用 Orbi 扩展并允许外部交互。");
+    if (application == "Bambu Studio") return QStringLiteral("3D 视图空白处按住左键旋转、中键平移；松开中键后用 Z 缩放。");
+    return QString();
+}
+
+class ElidedLabel final : public QLabel
 {
 public:
-    explicit IntegrationCard(const QString& application, QWidget* parent)
-        : QWidget(parent), m_application(application)
+    explicit ElidedLabel(QWidget* parent = nullptr)
+        : QLabel(parent)
+    {
+        setWordWrap(false);
+        setTextFormat(Qt::PlainText);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    void setFullText(const QString& text)
+    {
+        const QString normalized = normalizedHint(text);
+        m_full = clampDisplayUnits(normalized);
+        setAccessibleName(m_full);
+        refresh();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLabel::resizeEvent(event);
+        refresh();
+    }
+
+    void changeEvent(QEvent* event) override
+    {
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+            QLabel::changeEvent(event);
+            refresh();
+            return;
+        }
+        QLabel::changeEvent(event);
+    }
+
+private:
+    void refresh()
+    {
+        if (width() > 0)
+            setText(fontMetrics().elidedText(m_full, Qt::ElideRight, width()));
+        else
+            setText(QString());
+    }
+
+    QString m_full;
+};
+
+class GradientPanel : public QWidget
+{
+public:
+    explicit GradientPanel(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+    }
+
+    void setTone(Tone tone)
+    {
+        m_tone = tone;
+        toneChanged();
+        update();
+    }
+
+    Tone tone() const { return m_tone; }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto colors = toneColors(m_tone);
+        const QRectF bounds = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath path;
+        path.addRoundedRect(bounds, 12.0, 12.0);
+        QLinearGradient gradient(bounds.topLeft(), bounds.topRight());
+        gradient.setColorAt(0.0, colors.from);
+        gradient.setColorAt(1.0, colors.to);
+        painter.fillPath(path, gradient);
+        painter.setClipPath(path);
+        QColor edge = m_tone == Tone::Green ? QColor("#21BD79")
+                    : m_tone == Tone::Yellow ? QColor("#FFB900") : QColor("#F04448");
+        const bool dark = qApp->property("darkTheme").toBool();
+        // Feather each edge inward, keeping the centre clear for the text.
+        auto shade = [&](QPointF start, QPointF end) {
+            QLinearGradient glow(start, end);
+            edge.setAlpha(dark ? 64 : 48);
+            glow.setColorAt(0, edge);
+            edge.setAlpha(0);
+            glow.setColorAt(1, edge);
+            painter.fillRect(bounds, glow);
+        };
+        const qreal depth = qMin(24.0, height() * 0.22);
+        shade(bounds.topLeft(), bounds.topLeft() + QPointF(0, depth));
+        shade(bounds.bottomLeft(), bounds.bottomLeft() - QPointF(0, depth));
+        shade(bounds.topLeft(), bounds.topLeft() + QPointF(depth, 0));
+        shade(bounds.topRight(), bounds.topRight() - QPointF(depth, 0));
+
+        painter.translate(width() - 34, 22);
+        painter.scale(1.35, 1.35);
+        edge.setAlpha(dark ? 54 : 44);
+        painter.setPen(QPen(edge, 8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (m_tone == Tone::Yellow) {
+            painter.drawPolygon(QPolygonF{{0,-31}, {36,29}, {-36,29}});
+            painter.drawLine(0, -6, 0, 6);
+            painter.drawPoint(0, 17);
+        } else {
+            painter.drawEllipse(QPointF(), 32, 32);
+            if (m_tone == Tone::Green) {
+                painter.drawPolyline(QPolygonF{{-15,0}, {-4,11}, {17,-11}});
+            } else {
+                QPainterPath cross;
+                cross.moveTo(-11, -11);
+                cross.lineTo(11, 11);
+                cross.moveTo(-11, 11);
+                cross.lineTo(11, -11);
+                QPainterPathStroker stroke(painter.pen());
+                painter.fillPath(stroke.createStroke(cross), edge);
+            }
+        }
+    }
+
+    void changeEvent(QEvent* event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+            toneChanged();
+            update();
+        }
+    }
+
+    virtual void toneChanged() {}
+
+private:
+    Tone m_tone = Tone::Yellow;
+};
+
+class BridgePanel final : public GradientPanel
+{
+public:
+    explicit BridgePanel(std::function<void(bool)> onChange, QWidget* parent = nullptr)
+        : GradientPanel(parent), m_onChange(std::move(onChange))
     {
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(0, 8, 0, 12);
+        layout->setContentsMargins(18, 12, 18, 12);
         layout->setSpacing(6);
+        auto* header = new QHBoxLayout;
+        header->setSpacing(10);
+        auto* icon = new QLabel;
+        icon->setPixmap(QIcon(":/art/settings.svg").pixmap(26, 26));
+        icon->setFixedSize(28, 28);
+        auto* title = new QLabel("WebSocket 桥接");
+        title->setObjectName("ActionTitle");
+        m_status = new QLabel;
+        m_status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_status->setTextFormat(Qt::PlainText);
+        auto* toggle = new AnimatedCheckBox;
+        toggle->setAccessibleName("Orbi 本机 WebSocket 桥接");
+        toggle->setChecked(QSettings().value("integrations/websocket/enabled",
+            QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool());
+        toggle->setToolTip("为 LCEDA Pro、Photoshop 和 Premiere Pro 扩展提供本机六轴数据通道。");
+        header->addWidget(icon);
+        header->addWidget(title);
+        header->addStretch(1);
+        header->addWidget(m_status);
+        header->addWidget(toggle);
+        header->addSpacing(64);
+        layout->addLayout(header);
+        auto* hint = new ElidedLabel;
+        hint->setFullText("为 LCEDA、Photoshop、Premiere 提供本机六轴数据通道。");
+        layout->addWidget(hint);
+        connect(toggle, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (auto* studio = qobject_cast<MainWindow*>(window()))
+                studio->setLcedaBridgeEnabled(enabled);
+            applyBridge(enabled);
+            if (m_onChange)
+                m_onChange(enabled);
+        });
+        applyBridge(toggle->isChecked());
+    }
+
+protected:
+    void toneChanged() override
+    {
+        if (!m_status)
+            return;
+        m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(toneColors(tone()).accent.name()));
+    }
+
+private:
+    void applyBridge(bool enabled)
+    {
+        m_status->setText(enabled ? "桥接已开启" : "桥接已关闭");
+        setTone(enabled ? Tone::Green : Tone::Yellow);
+    }
+
+    std::function<void(bool)> m_onChange;
+    QLabel* m_status = nullptr;
+};
+
+class IntegrationCard final : public GradientPanel
+{
+public:
+    explicit IntegrationCard(const QString& application, QWidget* parent = nullptr)
+        : GradientPanel(parent), m_application(application)
+    {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(18, 13, 18, 12);
+        layout->setSpacing(7);
         auto* heading = new QHBoxLayout;
-        heading->setSpacing(8);
-        m_icon = new QLabel;
-        const QString iconName = application == "SolidWorks" ? "solidworks"
-            : application == "KiCad" ? "kicad" : application == "Blender" ? "blender"
-            : application == "Bambu Studio" ? "bambu-studio"
-            : application == "WebSocket 桥接" ? "settings"
-            : application == "Photoshop" ? "photoshop"
-            : application == "Premiere Pro" ? "premiere"
-            : application == "Fusion" ? "fusion" : application == "CATIA" ? "catia"
-            : application == "Siemens NX" ? "nx" : "lceda";
-        const bool adobe = application == "Photoshop" || application == "Premiere Pro";
-        const QString iconExtension = application == "WebSocket 桥接" ? ".svg"
-            : (application == "Fusion" || application == "CATIA") ? ".ico" : ".png";
-        m_icon->setPixmap(QIcon(":/art/" + iconName + iconExtension).pixmap(22, 22));
-        m_icon->setFixedSize(24, 24);
-        m_title = new QLabel(application);
-        m_title->setObjectName("ActionTitle");
+        heading->setSpacing(10);
+        m_identity = new QWidget;
+        m_identity->setProperty("tooltipPlacement", "cardLeft");
+        auto* identityRow = new QHBoxLayout(m_identity);
+        identityRow->setContentsMargins(0, 0, 0, 0);
+        identityRow->setSpacing(10);
+        auto* icon = new QLabel;
+        icon->setPixmap(QIcon(assetPathForApplication(application)).pixmap(30, 30));
+        icon->setFixedSize(32, 32);
+        auto* title = new QLabel(application);
+        title->setObjectName("ActionTitle");
+        icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+        title->setAttribute(Qt::WA_TransparentForMouseEvents);
+        identityRow->addWidget(icon);
+        identityRow->addWidget(title);
         m_status = new QLabel("正在检测…");
         m_status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_status->setMinimumWidth(150);
         m_status->setTextFormat(Qt::PlainText);
-        heading->addWidget(m_icon);
-        heading->addWidget(m_title);
-        heading->addStretch();
-        heading->addWidget(m_status);
+        m_status->setWordWrap(false);
+        heading->addWidget(m_identity, 0, Qt::AlignVCenter);
+        heading->addStretch(1);
+        heading->addWidget(m_status, 0, Qt::AlignVCenter);
+        heading->addSpacing(64);
         layout->addLayout(heading);
+        m_hint = new ElidedLabel;
+        layout->addWidget(m_hint);
+        m_actions = new QWidget;
+        m_actionRow = new QHBoxLayout(m_actions);
+        m_actionRow->setContentsMargins(0, 0, 0, 0);
+        m_actionRow->setSpacing(6);
+        m_actions->setFixedHeight(38);
+        layout->addWidget(m_actions);
+        m_defaultHint = defaultHintFor(application);
+        setState(Tone::Yellow, "正在检测…", m_defaultHint);
+
         if (application == "Bambu Studio") {
-            m_status->setText("模拟方案（暂无法集成，没有接口）");
-            auto* hint = new QLabel(
-                "旋转：在3D视图空白处按住左键，倾斜摇杆 Rx、Ry。\n"
-                "平移：按住中键，推动摇杆 X、Y。\n"
-                "缩放：推拉摇杆 Z。");
-            hint->setWordWrap(true);
-            layout->addWidget(hint);
+            m_actionRow->addStretch(1);
+            setState(Tone::Yellow, "模拟方案可用", m_defaultHint);
             return;
-        }
-        if (application == "WebSocket 桥接") {
-            auto* bridgeToggle = new AnimatedCheckBox;
-            bridgeToggle->setAccessibleName("Orbi 本机 WebSocket 桥接");
-            bridgeToggle->setChecked(QSettings().value("integrations/websocket/enabled",
-                QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool());
-            bridgeToggle->setToolTip("为 LCEDA Pro、Photoshop 和 Premiere Pro 扩展提供本机六轴数据通道。");
-            heading->addWidget(bridgeToggle);
-            const auto updateStatus = [this](bool enabled) {
-                m_status->setText(enabled ? "桥接已开启" : "桥接已关闭");
-                const bool dark = qApp->property("darkTheme").toBool();
-                const auto* color = enabled ? (dark ? "#74c69d" : "#21864a")
-                                           : (dark ? "#f0bd60" : "#a66a00");
-                m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(color));
-            };
-            updateStatus(bridgeToggle->isChecked());
-            connect(bridgeToggle, &QCheckBox::toggled, this, [this, updateStatus](bool enabled) {
-                if (auto* studio = qobject_cast<MainWindow*>(window()))
-                    studio->setLcedaBridgeEnabled(enabled);
-                updateStatus(enabled);
-            });
-            auto* hint = new QLabel("供 LCEDA Pro、Photoshop 和 Premiere Pro 的 Orbi 扩展共用。关闭后这些扩展将无法接收设备输入。");
-            hint->setWordWrap(true);
-            layout->addWidget(hint);
-            return;
-        }
-        if (adobe) {
-            auto* hint = new QLabel("请保持 Studio 的 WebSocket 桥接开启。");
-            hint->setWordWrap(true);
-            layout->addWidget(hint);
-        }
-        if (application == "CATIA") {
-            auto* hint = new QLabel("CATIA V5 使用本机 Magellan 桥接。请保持 Orbi Studio 运行，并确保 3DxWare 未占用 CATIA 控制器通道。");
-            hint->setWordWrap(true);
-            layout->addWidget(hint);
-        }
-        if (application == "Siemens NX") {
-            auto* hint = new QLabel("NX 2312 使用 NX Open UF_VIEW 插件。安装前请关闭 NX，安装后重启 NX；Studio 必须保持运行。");
-            hint->setWordWrap(true);
-            layout->addWidget(hint);
         }
         if (application == "LCEDA Pro") {
-            const bool bridge = QSettings().value("integrations/websocket/enabled",
-                QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool();
-            m_status->setText(bridge ? "通道已开启" : "等待 WebSocket 通道");
-            m_status->setStyleSheet(bridge ? "font-weight:700;color:#21864a;" : "font-weight:700;color:#a66a00;");
-            auto* hint = new QLabel("在 LCEDA Pro 扩展管理器中导入并启用 Orbi 3D Mouse，允许外部交互。移除时也请在 LCEDA 扩展管理器中删除已导入的扩展。");
-            hint->setWordWrap(true);
-            layout->addWidget(hint);
+            m_bridgeUser = true;
+            auto* refresh = addCommand("刷新状态");
+            connect(refresh, &QPushButton::clicked, this, [this] { refreshBridgeStatus(); });
+            m_actionRow->addStretch(1);
+            refreshBridgeStatus();
             return;
         }
-        const QString pathHint = QStringLiteral("程序位置：%1").arg(
-            QDir::toNativeSeparators(target()));
-        m_icon->setToolTip(pathHint);
-        m_title->setToolTip(pathHint);
-        m_message = new QLabel;
-        m_message->setWordWrap(true);
-        m_message->setTextFormat(Qt::PlainText);
-        layout->addWidget(m_message);
-        auto* row = new QHBoxLayout;
-        row->setSpacing(12);
-        auto addButton = [this, row](const QString& label) {
-            auto* button = new HoverButton(label);
-            button->setObjectName("Command");
-            row->addWidget(button);
-            return button;
-        };
-        auto* install = addButton("安装 / 修复");
-        auto* remove = addButton("移除集成");
-        auto* locate = addButton("选择程序");
-        auto* refresh = addButton("刷新状态");
-        row->addStretch();
-        layout->addLayout(row);
+
+        m_scripted = true;
+        m_bridgeUser = application == "Photoshop" || application == "Premiere Pro";
+        auto* install = addCommand("安装 / 修复");
+        auto* remove = addCommand("移除集成");
+        auto* locate = addCommand("选择程序");
+        auto* refresh = addCommand("刷新状态");
+        m_actionRow->addStretch(1);
         connect(install, &QPushButton::clicked, this, [this] { run("Install"); });
         connect(remove, &QPushButton::clicked, this, [this] {
             if (StudioDialog::question(this, "移除应用集成",
@@ -157,11 +401,54 @@ public:
             QSettings().setValue(settingsKey(), path);
             run("Status");
         });
-
         QTimer::singleShot(0, this, [this] { run("Status"); });
     }
 
+    void onBridgeChanged(bool)
+    {
+        if (!m_bridgeUser)
+            return;
+        if (m_application == "LCEDA Pro")
+            refreshBridgeStatus();
+        else if (m_scripted && !m_process)
+            run("Status");
+    }
+
 private:
+    HoverButton* addCommand(const QString& label)
+    {
+        auto* button = new HoverButton(label);
+        button->setObjectName("Command");
+        button->setProperty("integrationAction", true);
+        m_actionRow->addWidget(button);
+        return button;
+    }
+
+    void refreshBridgeStatus()
+    {
+        const bool bridge = QSettings().value("integrations/websocket/enabled",
+            QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool();
+        if (bridge)
+            setState(Tone::Green, "通道已开启", "在扩展管理器中启用 Orbi 扩展并允许外部交互。");
+        else
+            setState(Tone::Yellow, "等待 WebSocket 通道", "请开启上方 WebSocket 桥接，并在 LCEDA 中启用 Orbi。");
+    }
+
+    void setState(Tone tone, const QString& status, const QString& hint)
+    {
+        m_toneValue = tone;
+        m_status->setText(status);
+        m_hint->setFullText(hint.trimmed().isEmpty() ? m_defaultHint : hint);
+        setTone(tone);
+    }
+
+    void toneChanged() override
+    {
+        if (!m_status)
+            return;
+        m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(toneColors(m_toneValue).accent.name()));
+    }
+
     QString settingsKey() const { return "integrations/" + m_application + "/target"; }
     QString target() const { return QSettings().value(settingsKey()).toString(); }
     static QString quoted(QString value)
@@ -178,7 +465,7 @@ private:
         if (!QFileInfo::exists(helper))
             helper = QDir(payload).absoluteFilePath("../installer/integrations.ps1");
         if (!QFileInfo::exists(helper)) {
-            m_status->setText("找不到应用集成组件，请修复 Orbi Studio 安装。");
+            setState(Tone::Red, "操作失败", "找不到应用集成组件，请修复 Orbi Studio 安装。");
             return;
         }
         QStringList arguments{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
@@ -212,7 +499,7 @@ private:
             arguments = {"-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
                          QString::fromLatin1(encoded)};
         }
-        m_status->setText(action == "Status" ? "正在检测…" : "正在更新集成…");
+        setState(Tone::Yellow, action == "Status" ? "正在检测…" : "正在更新集成…", m_defaultHint);
         setEnabled(false);
         m_process = new QProcess(this);
         m_process->setProcessChannelMode(QProcess::MergedChannels);
@@ -255,32 +542,36 @@ private:
                 const bool installed = result.value("installed").toBool();
                 const bool detected = result.value("detected").toBool();
                 const bool compatible = result.value("compatible").toBool(true);
-                const QString state = !detected ? "未检测到程序" : !compatible ? "需要更新软件"
-                    : installed ? "已安装集成" : "已检测到程序，尚未安装集成";
                 auto path = result.value("programPath").toString();
-                if (path.isEmpty() && result.value("detected").toBool())
+                if (path.isEmpty() && detected)
                     path = target();
                 const auto message = translatedMessage(result.value("message").toString());
                 m_path = path;
                 const bool bridgeReady = QSettings().value("integrations/websocket/enabled",
                     QSettings().value("integrations/lceda/bridgeEnabled", false)).toBool();
-                const bool bridgeUser = m_application == "LCEDA Pro" || m_application == "Photoshop" || m_application == "Premiere Pro";
                 const QString pathHint = path.isEmpty() ? "尚未检测到程序位置"
                     : QStringLiteral("程序位置：%1").arg(QDir::toNativeSeparators(path));
-                m_icon->setToolTip(pathHint);
-                m_title->setToolTip(pathHint);
-                m_status->setText(bridgeUser && detected && compatible && installed && !bridgeReady
-                    ? "等待 WebSocket 通道" : state);
-                const bool dark = qApp->property("darkTheme").toBool();
-                const bool ready = detected && compatible && installed;
-                const QString color = bridgeUser && ready && !bridgeReady ? (dark ? "#f0bd60" : "#a66a00")
-                    : ready ? (dark ? "#74c69d" : "#21864a")
-                    : detected ? (dark ? "#f0bd60" : "#a66a00")
-                    : (dark ? "#f07878" : "#bd3540");
-                m_status->setStyleSheet(QString("font-weight:700;color:%1;").arg(color));
-                m_message->setText(!detected && installed && m_application == "SolidWorks"
-                    ? QStringLiteral("检测到 Orbi 的 SolidWorks 注册信息，但没有找到 SolidWorks 主程序。")
-                    : message);
+                m_identity->setToolTip(pathHint);
+
+                Tone tone = Tone::Green;
+                QString status = "已安装集成";
+                if (!detected) {
+                    tone = Tone::Red;
+                    status = "未检测到程序";
+                } else if (!compatible) {
+                    tone = Tone::Red;
+                    status = "需要更新软件";
+                } else if (!installed) {
+                    tone = Tone::Yellow;
+                    status = "尚未安装集成";
+                } else if (m_bridgeUser && !bridgeReady) {
+                    tone = Tone::Yellow;
+                    status = "等待 WebSocket 通道";
+                }
+                QString hint = message;
+                if (!detected && installed && m_application == "SolidWorks")
+                    hint = QStringLiteral("检测到 Orbi 的 SolidWorks 注册信息，但找不到 SolidWorks 主程序。");
+                setState(tone, status, hint);
                 setEnabled(true);
                 m_process->deleteLater();
                 m_process = nullptr;
@@ -290,11 +581,14 @@ private:
 
     void finish(const QString& message)
     {
-        m_process->deleteLater();
-        m_process = nullptr;
-        m_status->setText(message);
-        m_status->setStyleSheet("font-weight:700;color:#bd3540;");
-        m_message->clear();
+        if (m_process) {
+            m_process->deleteLater();
+            m_process = nullptr;
+        }
+        if (message.isEmpty())
+            setState(Tone::Yellow, "正在检测…", m_defaultHint);
+        else
+            setState(Tone::Red, "操作失败", message);
         setEnabled(true);
     }
 
@@ -423,12 +717,17 @@ private:
     }
 
     QString m_application;
-    QLabel* m_icon = nullptr;
-    QLabel* m_title = nullptr;
+    QWidget* m_identity = nullptr;
     QLabel* m_status = nullptr;
-    QLabel* m_message = nullptr;
+    ElidedLabel* m_hint = nullptr;
+    QWidget* m_actions = nullptr;
+    QHBoxLayout* m_actionRow = nullptr;
+    QString m_defaultHint;
     QString m_path;
     QProcess* m_process = nullptr;
+    Tone m_toneValue = Tone::Yellow;
+    bool m_bridgeUser = false;
+    bool m_scripted = false;
 };
 
 }
@@ -437,14 +736,29 @@ QWidget* buildApplicationIntegrations(QWidget* parent)
 {
     auto* page = new QWidget(parent);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(12, 0, 12, 0);
-    layout->setSpacing(4);
-    auto* cards = new QWidget;
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+
+    auto bridgeCards = std::make_shared<QVector<IntegrationCard*>>();
+    auto* bridge = new BridgePanel([bridgeCards](bool enabled) {
+        for (auto* card : *bridgeCards)
+            card->onBridgeChanged(enabled);
+    }, page);
+    layout->addWidget(bridge);
+
+    auto* cards = new QWidget(page);
     auto* cardsLayout = new QVBoxLayout(cards);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
-    cardsLayout->setSpacing(6);
-    for (const auto& application : {"WebSocket 桥接", "SolidWorks", "Fusion", "CATIA", "Siemens NX", "KiCad", "Blender", "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"})
-        cardsLayout->addWidget(new IntegrationCard(application, cards));
+    cardsLayout->setSpacing(8);
     layout->addWidget(cards);
+    for (const auto& application : {"SolidWorks", "Fusion", "CATIA", "Siemens NX", "KiCad", "Blender",
+                                    "LCEDA Pro", "Photoshop", "Premiere Pro", "Bambu Studio"}) {
+        auto* card = new IntegrationCard(application, cards);
+        cardsLayout->addWidget(card);
+        if (QString::fromLatin1(application) == "LCEDA Pro" ||
+            QString::fromLatin1(application) == "Photoshop" ||
+            QString::fromLatin1(application) == "Premiere Pro")
+            bridgeCards->append(card);
+    }
     return page;
 }
