@@ -1,9 +1,15 @@
-﻿[Setup]
+[Setup]
 AppId={{5DBB6E13-3F9C-4609-AB47-EF6C6661B35C}
 AppName=Orbi Studio
 AppVersion={#OrbiVersion}
-AppPublisher=Orbi
+AppPublisher=WilliTourt
 AppPublisherURL=https://github.com/WilliTourt/Orbi-SpaceMouse
+VersionInfoCompany=WilliTourt
+VersionInfoVersion={#OrbiVersion}.0
+VersionInfoProductVersion={#OrbiVersion}.0
+VersionInfoProductName=Orbi Studio
+VersionInfoDescription=Orbi Studio Setup
+VersionInfoCopyright=Copyright (C) 2026 WilliTourt
 DefaultDirName={autopf}\Orbi Studio
 DisableDirPage=no
 DefaultGroupName=Orbi Studio

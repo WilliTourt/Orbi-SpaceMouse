@@ -72,8 +72,27 @@ typedef int (*fn_rotate_view)(nx_tag_t view, double axis[3], double angle_deg, i
 typedef int (*fn_pan_view)(nx_tag_t view, double center[3]);
 typedef int (*fn_set_scale)(nx_tag_t view, double scale);
 
+typedef void* (__cdecl *fn_nx_get_session)(void);
+typedef void* (__cdecl *fn_nx_session_parts)(void* self);
+typedef void* (__cdecl *fn_nx_parts_base_work)(void* self);
+typedef void* (__cdecl *fn_nx_part_modeling_views)(void* self);
+typedef void* (__cdecl *fn_nx_views_work_view)(void* self);
+typedef void (__cdecl *fn_nx_view_concat5)(void* self, const double* translation, double scale,
+                                           const double* center_of_rotation,
+                                           const double* rotation_axis, double angle_rad);
+typedef void (__cdecl *fn_nx_view_concat2)(void* self, const double* translation, double scale);
+
 static HMODULE       g_libufun;
 static HMODULE       g_libugopenint;
+static HMODULE       g_libnxopencpp;
+static fn_nx_get_session        p_nx_get_session;
+static fn_nx_session_parts      p_nx_session_parts;
+static fn_nx_parts_base_work    p_nx_parts_base_work;
+static fn_nx_part_modeling_views p_nx_part_modeling_views;
+static fn_nx_views_work_view    p_nx_views_work_view;
+static fn_nx_view_concat5       p_nx_view_concat5;
+static fn_nx_view_concat2       p_nx_view_concat2;
+static int g_nxopen_ready;
 static fn_initialize     p_initialize;
 static fn_terminate      p_terminate;
 static fn_ask_work_view  p_ask_work_view;
@@ -113,8 +132,8 @@ static void tuningDefaults(NxTuning* c)
 {
     memset(c, 0, sizeof(*c));
     c->gain          = 1.0;
-    c->rotationSpeed = 1.8;
-    c->panSpeed      = 0.65;
+    c->rotationSpeed = 2.16;
+    c->panSpeed      = 1.04;
     c->zoomSpeed     = 1.4;
     c->deadzone      = 0.0;
     c->panBase       = 80.0;
@@ -208,8 +227,8 @@ static void loadConfig(void)
     }
 
     if (!(n.gain > 0.001 && n.gain < 1000.0))             n.gain = 1.0;
-    if (!(n.rotationSpeed > 0.01 && n.rotationSpeed < 100.0)) n.rotationSpeed = 1.8;
-    if (!(n.panSpeed > 0.001 && n.panSpeed < 100.0))      n.panSpeed = 0.65;
+    if (!(n.rotationSpeed > 0.01 && n.rotationSpeed < 100.0)) n.rotationSpeed = 2.16;
+    if (!(n.panSpeed > 0.001 && n.panSpeed < 100.0))      n.panSpeed = 1.04;
     if (!(n.zoomSpeed > 0.01 && n.zoomSpeed < 100.0))     n.zoomSpeed = 1.4;
     if (!(n.deadzone >= 0.0 && n.deadzone < 0.8))         n.deadzone = 0.0;
     if (!(n.panBase > 0.01 && n.panBase < 1.0e7))        n.panBase = 80.0;
@@ -284,6 +303,10 @@ static double            g_lastOpenAttempt;
 static int               g_connectedNow;
 static int               g_focusedNow;
 static int               g_moving;
+static int               g_poseValid;
+static nx_tag_t          g_poseView;
+static double            g_poseCenter[3];
+static double            g_poseScale;
 
 static void closeShared(void)
 {
@@ -438,7 +461,52 @@ static int apiLoad(void)
         return 0;
     }
     logLine("NX API resolved: libufun=%p libugopenint=%p", g_libufun, g_libugopenint);
+
+    g_libnxopencpp = GetModuleHandleW(L"libnxopencpp.dll");
+    if (!g_libnxopencpp)
+        g_libnxopencpp = LoadLibraryW(L"libnxopencpp.dll");
+    if (g_libnxopencpp)
+    {
+        p_nx_get_session = (fn_nx_get_session)GetProcAddress(g_libnxopencpp,
+            "?GetSession@Session@NXOpen@@SAPEAV12@XZ");
+        p_nx_session_parts = (fn_nx_session_parts)GetProcAddress(g_libnxopencpp,
+            "?Parts@Session@NXOpen@@QEAAPEAVPartCollection@2@XZ");
+        p_nx_parts_base_work = (fn_nx_parts_base_work)GetProcAddress(g_libnxopencpp,
+            "?BaseWork@PartCollection@NXOpen@@QEAAPEAVBasePart@2@XZ");
+        p_nx_part_modeling_views = (fn_nx_part_modeling_views)GetProcAddress(g_libnxopencpp,
+            "?ModelingViews@BasePart@NXOpen@@QEAAPEAVModelingViewCollection@2@XZ");
+        p_nx_views_work_view = (fn_nx_views_work_view)GetProcAddress(g_libnxopencpp,
+            "?WorkView@ModelingViewCollection@NXOpen@@QEAAPEAVModelingView@2@XZ");
+        p_nx_view_concat5 = (fn_nx_view_concat5)GetProcAddress(g_libnxopencpp,
+            "?Concatenate@View@NXOpen@@QEAAXAEBUPoint3d@2@N0AEBUVector3d@2@N@Z");
+        p_nx_view_concat2 = (fn_nx_view_concat2)GetProcAddress(g_libnxopencpp,
+            "?Concatenate@View@NXOpen@@QEAAXAEBUPoint3d@2@N@Z");
+    }
+    g_nxopen_ready = p_nx_get_session && p_nx_session_parts && p_nx_parts_base_work &&
+        p_nx_part_modeling_views && p_nx_views_work_view && p_nx_view_concat5 && p_nx_view_concat2;
+    logLine("NXOpen View::Concatenate ready=%d lib=%p session=%p parts=%p work=%p views=%p concat5=%p concat2=%p",
+            g_nxopen_ready, g_libnxopencpp, p_nx_get_session, p_nx_session_parts, p_nx_parts_base_work,
+            p_nx_part_modeling_views, p_nx_views_work_view, p_nx_view_concat5, p_nx_view_concat2);
     return 1;
+}
+
+static void* nxOpenWorkView(void)
+{
+    if (!g_nxopen_ready)
+        return NULL;
+    void* session = p_nx_get_session();
+    if (!session)
+        return NULL;
+    void* parts = p_nx_session_parts(session);
+    if (!parts)
+        return NULL;
+    void* part = p_nx_parts_base_work(parts);
+    if (!part)
+        return NULL;
+    void* views = p_nx_part_modeling_views(part);
+    if (!views)
+        return NULL;
+    return p_nx_views_work_view(views);
 }
 
 static double applyDeadzone(double value, double deadzone)
@@ -542,6 +610,7 @@ static void tick(void)
 
     if (!moving)
     {
+        g_poseValid = 0;
         if (g_cfg.verbose && (g_ticks % 30u) == 0u)
             logLine("idle t=%llu haveState=%d connected=%d output=%d fg=%d fresh=%d seq=%u flags=%u",
                     g_ticks, haveState, connected, outputOn, foreground, fresh, state.seq, state.flags);
@@ -554,6 +623,7 @@ static void tick(void)
     if (p_initialize() != 0)
     {
         static double lastInitLog;
+        g_poseValid = 0;
         if (now - lastInitLog > 2.0)
             logLine("UF_initialize failed; skipping frame");
         lastInitLog = now;
@@ -565,6 +635,7 @@ static void tick(void)
     if (rcWork != 0 || view == 0)
     {
         static double lastNoViewLog;
+        g_poseValid = 0;
         if (now - lastNoViewLog > 2.0)
             logLine("UF_VIEW_ask_work_view failed rc=%d view=%u", rcWork, view);
         lastNoViewLog = now;
@@ -579,55 +650,96 @@ static void tick(void)
     int rcCenter = p_ask_center(view, centerBefore);
     int rcScale0 = p_ask_zoom_scale(view, &scaleBefore);
 
+    if (!g_poseValid || g_poseView != view)
+    {
+        memcpy(g_poseCenter, centerBefore, sizeof(g_poseCenter));
+        g_poseScale = (rcScale0 == 0 && scaleBefore > 0.0) ? scaleBefore : 1.0;
+        g_poseView = view;
+        g_poseValid = (rcCenter == 0 && rcScale0 == 0 && scaleBefore > 0.0) ? 1 : 0;
+    }
+
     double rotAxis[3] = { axes[3], axes[4], axes[5] };
     double rotMag = sqrt(rotAxis[0] * rotAxis[0] + rotAxis[1] * rotAxis[1] + rotAxis[2] * rotAxis[2]);
     int rcRotate = 0;
-    if (rotMag > 1e-7)
-    {
-        double unit[3] = { rotAxis[0] / rotMag, rotAxis[1] / rotMag, rotAxis[2] / rotMag };
-        double angleDeg = rotMag * g_cfg.rotationSpeed * (180.0 / 3.14159265358979323846) * dt;
-        rcRotate = p_rotate_view(view, unit, angleDeg, 1);
-    }
-
-    double rotNow[9] = {0};
-    int rcRotNow = p_ask_rotation(view, rotNow);
-    if (rcRotNow != 0 && rcRot0 == 0)
-        memcpy(rotNow, rotBefore, sizeof(rotNow));
-
-    /*
-     * UF_VIEW_rotate_view may adjust the fitted scale as a side effect in some
-     * NX view states.  Re-read it before pan/zoom so a combined rotation+zoom
-     * frame never applies the zoom to a stale scale.
-     */
-    double scaleNow = 0.0;
-    int rcScaleNow = 0;
-    if (rcRotate == 0 && rotMag > 1e-7)
-        rcScaleNow = p_ask_zoom_scale(view, &scaleNow);
-    double scaleForUse = (rcScaleNow == 0 && scaleNow > 0.0)
-                             ? scaleNow
-                             : ((rcScale0 == 0 && scaleBefore > 0.0) ? scaleBefore : 1.0);
-
-    double panStep = 0.0;
-    panStep = (g_cfg.panBase / clampd(scaleForUse, 0.01, 1000000.0)) * g_cfg.panSpeed * dt;
     int rcPan = 0;
-    if (fabs(axes[0]) > 1e-7 || fabs(axes[1]) > 1e-7)
-    {
-        double center[3];
-        memcpy(center, centerBefore, sizeof(center));
-        for (int i = 0; i < 3; ++i)
-            center[i] += rotNow[0 + i] * axes[0] * panStep + rotNow[3 + i] * axes[1] * panStep;
-        rcPan = p_pan_view(view, center);
-    }
-
     int rcScaleSet = 0;
     double newScale = 0.0;
-    if (fabs(axes[2]) > 1e-7)
+    double panStep = 0.0;
+    const double* rotNow = (rcRot0 == 0) ? rotBefore : NULL;
+    double identity[9] = {1,0,0, 0,1,0, 0,0,1};
+    if (!rotNow) rotNow = identity;
+
+    void* nxView = nxOpenWorkView();
+    if (nxView)
     {
-        double factor = exp(clampd(axes[2] * g_cfg.zoomSpeed * dt, -0.25, 0.25));
-        double base = scaleForUse;
-        newScale = base * factor;
-        if (newScale > 0.0 && isfinite(newScale))
-            rcScaleSet = p_set_scale(view, newScale);
+        g_poseValid = 0;
+        double baseScale = (rcScale0 == 0 && scaleBefore > 0.0) ? scaleBefore : 1.0;
+        panStep = (g_cfg.panBase / clampd(baseScale, 0.01, 1000000.0)) * g_cfg.panSpeed * dt;
+        double translation[3] = { axes[0] * panStep, axes[1] * panStep, 0.0 };
+        double factor = exp(clampd(axes[2] * g_cfg.zoomSpeed * dt, -0.04, 0.04));
+        newScale = baseScale * factor;
+        if (rotMag > 1e-7)
+        {
+            double unit[3] = { rotAxis[0] / rotMag, rotAxis[1] / rotMag, rotAxis[2] / rotMag };
+            double unitAbs[3];
+            for (int j = 0; j < 3; ++j)
+                unitAbs[j] = unit[0] * rotNow[j] + unit[1] * rotNow[3 + j] + unit[2] * rotNow[6 + j];
+            double origin[3] = {0.0, 0.0, 0.0};
+            double angleRad = clampd(rotMag * g_cfg.rotationSpeed * dt, -0.042, 0.042);
+            p_nx_view_concat5(nxView, translation, factor, origin, unitAbs, angleRad);
+        }
+        else
+        {
+            p_nx_view_concat2(nxView, translation, factor);
+        }
+    }
+    else
+    {
+        if (rotMag > 1e-7)
+        {
+            double unit[3] = { rotAxis[0] / rotMag, rotAxis[1] / rotMag, rotAxis[2] / rotMag };
+            double angleRad = clampd(rotMag * g_cfg.rotationSpeed * dt, -0.042, 0.042);
+            double angleDeg = angleRad * (180.0 / 3.14159265358979323846);
+            rcRotate = p_rotate_view(view, unit, angleDeg, 1);
+        }
+        double scaleForUse = g_poseValid ? g_poseScale : ((rcScale0 == 0 && scaleBefore > 0.0) ? scaleBefore : 1.0);
+        panStep = (g_cfg.panBase / clampd(scaleForUse, 0.01, 1000000.0)) * g_cfg.panSpeed * dt;
+        if (fabs(axes[0]) > 1e-7 || fabs(axes[1]) > 1e-7)
+        {
+            double center[3];
+            memcpy(center, g_poseValid ? g_poseCenter : centerBefore, sizeof(center));
+            for (int i = 0; i < 3; ++i)
+                center[i] += rotNow[i] * axes[0] * panStep + rotNow[3 + i] * axes[1] * panStep;
+            rcPan = p_pan_view(view, center);
+            if (rcPan == 0)
+            {
+                if (g_poseValid)
+                    memcpy(g_poseCenter, center, sizeof(center));
+            }
+            else
+            {
+                g_poseValid = 0;
+            }
+        }
+        if (fabs(axes[2]) > 1e-7)
+        {
+            double factor = exp(clampd(axes[2] * g_cfg.zoomSpeed * dt, -0.04, 0.04));
+            double base = g_poseValid ? g_poseScale : scaleForUse;
+            newScale = base * factor;
+            if (newScale > 0.0 && isfinite(newScale))
+            {
+                rcScaleSet = p_set_scale(view, newScale);
+                if (rcScaleSet == 0)
+                {
+                    if (g_poseValid)
+                        g_poseScale = newScale;
+                }
+                else
+                {
+                    g_poseValid = 0;
+                }
+            }
+        }
     }
 
     if (g_cfg.verbose && ((g_ticks % 5u) == 0u || seqChanged))
@@ -640,12 +752,12 @@ static void tick(void)
         int r3 = p_ask_zoom_scale(view, &scaleAfter);
         char a[96];
         describeAxes(axes, a, sizeof(a));
-        logLine("tick=%llu dt=%.4f axes=[%s] focus=%d seq=%u flags=%u view=%u "
+        logLine("tick=%llu dt=%.4f axes=[%s] focus=%d seq=%u flags=%u view=%u nxopen=%d "
                 "ask(rot=%d center=%d scale=%d) pre(rot=%d c=%.4f,%.4f,%.4f s=%.6f) "
                 "ids(rot=%d pan=%d setscale=%d) step=%.7f newScale=%.6f "
                 "post(rot=%d c=%.4f,%.4f,%.4f s=%.6f) "
                 "m0=%.5f,%.5f,%.5f m1=%.5f,%.5f,%.5f m2=%.5f,%.5f,%.5f",
-                g_ticks, dt, a, foreground, state.seq, state.flags, view,
+                g_ticks, dt, a, foreground, state.seq, state.flags, view, nxView != NULL,
                 rcRot0, rcCenter, rcScale0,
                 rcRot0, centerBefore[0], centerBefore[1], centerBefore[2], scaleBefore,
                 rcRotate, rcPan, rcScaleSet, panStep, newScale,
@@ -653,9 +765,9 @@ static void tick(void)
                 rotBefore[0], rotBefore[1], rotBefore[2],
                 rotBefore[3], rotBefore[4], rotBefore[5],
                 rotBefore[6], rotBefore[7], rotBefore[8]);
-        logLine("  rotNow  = %.5f,%.5f,%.5f | %.5f,%.5f,%.5f | %.5f,%.5f,%.5f; ids center=%d rotNow=%d",
+        logLine("  rotBase = %.5f,%.5f,%.5f | %.5f,%.5f,%.5f | %.5f,%.5f,%.5f; ids center=%d",
                 rotNow[0], rotNow[1], rotNow[2], rotNow[3], rotNow[4], rotNow[5],
-                rotNow[6], rotNow[7], rotNow[8], rcCenter, rcRotNow);
+                rotNow[6], rotNow[7], rotNow[8], rcCenter);
         (void)r2;
         (void)r3;
     }

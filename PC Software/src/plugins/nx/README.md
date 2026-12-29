@@ -32,7 +32,7 @@ CMake 目标为 `OrbiNX`。导出 `ufsta` 与 `ufusr_ask_unload`；不链接 NX 
 | Z | 缩放 | `-1` |
 | Rx / Ry / Rz | 绕视图右 / 上 / 法向旋转 | `-1` / `-1` / `-1` |
 
-`%APPDATA%\Orbi\nx-tuning.ini` 每 0.4 秒重读，可调 `gain`、`rot`、`pan`、`zoom`、`deadzone`、`pan_base`、`signTX`~`signRZ`、`verbose`、`poll_ms`、`state`；缺省即使用上表符号（`gain=1.0, rot=1.8, pan=0.65, zoom=1.4`）。
+`%APPDATA%\Orbi\nx-tuning.ini` 每 0.4 秒重读，可调 `gain`、`rot`、`pan`、`zoom`、`deadzone`、`pan_base`、`signTX`~`signRZ`、`verbose`、`poll_ms`、`state`；缺省即使用上表符号（`gain=1.0, rot=2.16, pan=1.04, zoom=1.4`）。旋转轴会按当前视图矩阵转换为绝对方向，随当前视角变化。
 
 仅当 `magic/version` 正确、`FlagConnected` 置位、`seq` 在 0.3 秒内更新且 NX 在前台时才输出运动；`FlagOutputOn` 不是必要条件。只调用视图 API，不修改零件数据；按钮暂未映射。
 
