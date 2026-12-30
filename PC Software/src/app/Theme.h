@@ -335,6 +335,10 @@ inline QString colors(bool dark,int corners=2)
     css += QString(R"QSS(
         QLabel#SectionHeading {font-family:"Microsoft YaHei";font-size:16px;font-weight:700;}
         QLabel#SettingLabel {font-family:"Microsoft YaHei";font-size:14px;font-weight:400;}
+        QLabel#InfoHint {font-family:"Segoe UI";font-size:11px;font-weight:800;color:%1;
+            background-color:rgba(0,0,0,76);border:2px solid %1;border-radius:9px;
+            min-width:16px;max-width:16px;min-height:16px;max-height:16px;
+            padding:0;qproperty-alignment:AlignCenter;}
         QRadioButton#SegmentedOption {background:transparent;padding:3px 12px;border:1px solid transparent;border-radius:%1px;}
         QRadioButton#SegmentedOption::indicator {width:0;height:0;border:none;background:transparent;image:none;}
         QRadioButton#SegmentedOption {spacing:0;}

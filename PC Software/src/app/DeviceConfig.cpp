@@ -650,6 +650,30 @@ public:
     serial->setTextInteractionFlags(Qt::TextSelectableByMouse);
     about->addRow("序列号",serial);
     auto* form=page("摇杆");
+    const auto infoLabel=[&](const QString& label,const QString& hint){
+        auto* row=new QWidget;
+        auto* layout=new QHBoxLayout(row);
+        layout->setContentsMargins(0,0,0,0);
+        layout->setSpacing(3);
+        layout->addWidget(new QLabel(label));
+        auto* help=new QLabel;
+        help->setPixmap(QIcon(":/art/question.svg").pixmap(14, 14));
+        help->setFixedSize(14, 14);
+        help->setAlignment(Qt::AlignCenter);
+        help->setToolTip(hint);
+        layout->addWidget(help, 0, Qt::AlignVCenter);
+        layout->addStretch();
+        return row;
+    };
+    const auto hintFor=[&](const QString& label)->QString{
+        if(label=="位移死区")return "忽略小范围位移输入，避免设备静止时视角漂移。";
+        if(label=="旋转死区")return "忽略小范围旋转输入，避免设备静止时视角漂移。";
+        if(label=="位移满量程")return "设置位移达到 100% 时对应的物理距离。";
+        if(label=="旋转满量程")return "设置旋转达到 100% 时对应的旋转角度。";
+        if(label=="反向轴")return "反转所选轴的输入方向。";
+        if(label=="加密超时")return "设备等待已配对蓝牙加密连接的最长时间。";
+        return {};
+    };
     auto numeric=[&](QString label,int offset,int size,int lo,int hi,QString unit,int step=1){
         auto* spin=new ConfigSpinBox<QSpinBox>;
         spin->setRange(lo,hi);spin->setSingleStep(step);spin->setSuffix(unit);
@@ -658,7 +682,8 @@ public:
             spin->setProperty("outlinedFormControl", true);
             spin->setFixedHeight(orbi::theme::formControlHeight);
         }
-        form->addRow(label,spin);
+        const auto hint=hintFor(label);
+        form->addRow(hint.isEmpty()?static_cast<QWidget*>(new QLabel(label)):infoLabel(label,hint),spin);
         form->setAlignment(spin,Qt::AlignRight);
         fields.append({offset,size,[spin](auto b){spin->setValue(number(b));},
             [spin,size]{return integerBytes(spin->value(),size);}});
@@ -673,7 +698,8 @@ public:
             spin->setProperty("outlinedFormControl", true);
             spin->setFixedHeight(orbi::theme::formControlHeight);
         }
-        form->addRow(label,spin);
+        const auto hint=hintFor(label);
+        form->addRow(hint.isEmpty()?static_cast<QWidget*>(new QLabel(label)):infoLabel(label,hint),spin);
         form->setAlignment(spin,Qt::AlignRight);
         if(unit==" rad"){
             auto render=[=](bool degrees){
@@ -704,7 +730,8 @@ public:
         for(const auto& name:names){
             auto* box=new AnimatedCheckBox(name);row->addWidget(box);boxes.append(box);
         }
-        form->addRow(label,row);
+        const auto hint=hintFor(label);
+        form->addRow(hint.isEmpty()?static_cast<QWidget*>(new QLabel(label)):infoLabel(label,hint),row);
         fields.append({offset,1,[boxes](auto b){
             for(int i=0;i<boxes.size();++i)boxes[i]->setChecked(number(b)&(1<<i));
         },[boxes]{
@@ -766,7 +793,8 @@ public:
     nameLayout->setContentsMargins(14,0,14,0);
     name->setFrame(false);
     nameLayout->addWidget(name);
-    form->addRow("设备名称（重启生效）",nameField);
+    form->addRow(infoLabel("设备名称（重启生效）",
+                           "设备名称最多16个UTF-8字节，修改后需重启。"), nameField);
     form->setAlignment(nameField,Qt::AlignRight);
     fields.append({46,16,[name](auto b){name->setText(QString::fromUtf8(b.split('\0').first()));},
         [name]{return name->text().toUtf8().leftJustified(16,0);}});

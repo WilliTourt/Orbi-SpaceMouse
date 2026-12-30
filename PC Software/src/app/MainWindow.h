@@ -89,6 +89,7 @@ private:
     QButtonGroup* m_actions = nullptr;
     static constexpr int bambuProfile = 4;
     bool m_bambuInForeground = false;
+    bool m_lceda2DInForeground = false;
     static constexpr int lcedaProfile = 5;
     static constexpr int photoshopProfile = 6;
     static constexpr int premiereProfile = 7;
@@ -102,6 +103,8 @@ private:
     int m_editProfile=0, m_activeProfile=-1, m_page=0, m_returnPage=0;
     orbi::core::AxisSettings m_settings[profileCount];
     void activateProfile(int profile);
+    bool useRotationAxesFor2D() const;
+    void apply2DAxisPreference(const AppProfile& app);
     QWidget* buildSettings();
     QWidget* buildAxisReset();
     QWidget* m_header=nullptr;
@@ -112,6 +115,8 @@ private:
     QWidget* m_axisReset = nullptr;
     QLabel* m_axisResetHint = nullptr;
     QCheckBox* m_hostMapping=nullptr;
+    QWidget* m_mouseOutputControl=nullptr;
+    QLabel* m_mouseOutputLabel=nullptr;
     QWidget *m_manage=nullptr, *m_light=nullptr, *m_preferences=nullptr;
     QPushButton *m_back=nullptr, *m_gear=nullptr, *m_apply=nullptr;
     QPushButton *m_name=nullptr;

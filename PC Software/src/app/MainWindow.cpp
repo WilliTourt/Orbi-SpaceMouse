@@ -1168,6 +1168,11 @@ void MainWindow::onTick()
                 matchExe = QStringLiteral("lceda-pro.exe");
             const bool isLceda = matchExe == "lceda-pro.exe" || matchExe == "lceda.exe" ||
                                  matchExe == "easyeda.exe";
+            m_lceda2DInForeground = isLceda &&
+                (title.contains(QStringLiteral("PCB"), Qt::CaseInsensitive) ||
+                 title.contains(QStringLiteral("原理图"), Qt::CaseInsensitive) ||
+                 title.contains(QStringLiteral("Schematic"), Qt::CaseInsensitive) ||
+                 title.contains(QStringLiteral("2D"), Qt::CaseInsensitive));
             const bool isPhotoshop = exe == "photoshop.exe";
             const bool isPremiere = exe == "adobe premiere pro.exe";
             const bool isFusion = exe == "fusionlauncher.exe" || exe == "fusion.exe";
@@ -1225,6 +1230,19 @@ void MainWindow::onTick()
     if (has) {
         m_axis.process(f, m_axisOut);
         m_lcedaAxis.process(f, m_lcedaAxisOut);
+        if (m_lceda2DInForeground && useRotationAxesFor2D()) {
+            m_lcedaAxisOut[oc::OrbiFrame::X] = m_lcedaAxisOut[oc::OrbiFrame::Rx];
+            m_lcedaAxisOut[oc::OrbiFrame::Y] = m_lcedaAxisOut[oc::OrbiFrame::Ry];
+            m_lcedaAxisOut[oc::OrbiFrame::Rx] = 0.0f;
+            m_lcedaAxisOut[oc::OrbiFrame::Ry] = 0.0f;
+        }
+        if ((m_activeProfile == photoshopProfile || m_activeProfile == premiereProfile)
+            && useRotationAxesFor2D()) {
+            m_axisOut[oc::OrbiFrame::X] = m_axisOut[oc::OrbiFrame::Rx];
+            m_axisOut[oc::OrbiFrame::Y] = m_axisOut[oc::OrbiFrame::Ry];
+            m_axisOut[oc::OrbiFrame::Rx] = 0.0f;
+            m_axisOut[oc::OrbiFrame::Ry] = 0.0f;
+        }
 
         // 设备停止上报时立刻当回中处理，否则按住的鼠标键和 J/K/L 会卡住
         {
@@ -1462,19 +1480,24 @@ QWidget* MainWindow::buildTopBar()
     auto* apps=new QHBoxLayout(m_profiles);
     apps->setSpacing(4);
     auto* mouseOutput = new QWidget(m_profiles);
+    m_mouseOutputControl = mouseOutput;
     mouseOutput->setObjectName("MouseOutputControl");
     auto* mouseOutputLayout = new QHBoxLayout(mouseOutput);
     mouseOutputLayout->setContentsMargins(0,0,0,0);
     mouseOutputLayout->setSpacing(8);
     auto* mouseOutputLabel = new QLabel("模拟鼠标");
+    m_mouseOutputLabel = mouseOutputLabel;
     m_hostMapping = new AnimatedCheckBox;
     m_hostMapping->setObjectName("HostMappingToggle");
     m_hostMapping->setAccessibleName("模拟鼠标");
     m_hostMapping->setChecked(m_mapping.enabled());
-    const QString outputHint = QStringLiteral("通用配置下，用摇杆控制鼠标指针。Rx/Ry 分别控制上下/左右移动。");
-    mouseOutput->setToolTip(outputHint);
-    mouseOutputLabel->setToolTip(outputHint);
-    m_hostMapping->setToolTip(outputHint);
+    const auto outputHint = [this] {
+        return QStringLiteral("通用配置下，用摇杆控制鼠标指针。%1/%2 分别控制上下/左右移动。")
+            .arg(useRotationAxesFor2D() ? "Rx" : "X", useRotationAxesFor2D() ? "Ry" : "Y");
+    };
+    mouseOutput->setToolTip(outputHint());
+    mouseOutputLabel->setToolTip(outputHint());
+    m_hostMapping->setToolTip(outputHint());
     mouseOutputLayout->addWidget(mouseOutputLabel, 0, Qt::AlignVCenter);
     mouseOutputLayout->addWidget(m_hostMapping, 0, Qt::AlignVCenter);
     apps->addWidget(mouseOutput, 0, Qt::AlignVCenter);
@@ -1541,10 +1564,21 @@ QWidget* MainWindow::buildSettings(){
         label->setObjectName("SettingLabel");
         return label;
     };
-    const auto addSettingRow = [box, settingLabel](const QString& text, QWidget* control){
+    const auto addSettingRow = [box, settingLabel](const QString& text, QWidget* control,
+                                                   const QString& hint = QString()){
         auto* row = new QHBoxLayout;
         row->setContentsMargins(SectionHeading::ruleLeft,0,SectionHeading::ruleRight,0);
-        row->addWidget(settingLabel(text));
+        row->setSpacing(3);
+        auto* label = settingLabel(text);
+        row->addWidget(label);
+        if (!hint.isEmpty()) {
+            auto* help = new QLabel;
+            help->setPixmap(QIcon(":/art/question.svg").pixmap(14, 14));
+            help->setFixedSize(14, 14);
+            help->setAlignment(Qt::AlignCenter);
+            help->setToolTip(hint);
+            row->addWidget(help, 0, Qt::AlignVCenter);
+        }
         row->addStretch();
         row->addWidget(control);
         box->addLayout(row);
@@ -1685,6 +1719,20 @@ QWidget* MainWindow::buildSettings(){
         QSettings().setValue("view/degrees",degrees);
         setConfigDegrees(m_manageConfig,degrees);
         setConfigDegrees(m_light,degrees);
+    });
+    auto* axes2D = new SegmentedChoice({"XY", "RxRy"});
+    axes2D->setCurrentIndex(useRotationAxesFor2D() ? 1 : 0);
+    addSettingRow("2D 视图控制轴", axes2D,
+                  "选择在 2D 平面视图下和模拟鼠标控制时的二维控制轴。");
+    axes2D->onSelection(this, [this](int index) {
+        QSettings().setValue("view/useRotationAxesFor2D", index == 1);
+        const auto hint = QStringLiteral("通用配置下，用摇杆控制鼠标指针。%1/%2 分别控制上下/左右移动。")
+            .arg(useRotationAxesFor2D() ? "Rx" : "X", useRotationAxesFor2D() ? "Ry" : "Y");
+        m_mouseOutputControl->setToolTip(hint);
+        m_mouseOutputLabel->setToolTip(hint);
+        m_hostMapping->setToolTip(hint);
+        if (m_activeProfile >= 0)
+            activateProfile(m_activeProfile);
     });
     box->addSpacing(18);
     heading("应用集成");
@@ -2040,6 +2088,14 @@ void MainWindow::activateProfile(int profile){
     m_axis.setSettings(m_settings[profile]);
     m_axis.reset();
     m_profile=profile ? oc::profiles::passthrough() : oc::profiles::mouseWheel();
+    if (profile == 0 && !useRotationAxesFor2D()) {
+        m_profile.axis[oc::OrbiFrame::X] = m_profile.axis[oc::OrbiFrame::Rx];
+        m_profile.axis[oc::OrbiFrame::X].kind = oc::AxisOutput::MouseY;
+        m_profile.axis[oc::OrbiFrame::Y] = m_profile.axis[oc::OrbiFrame::Ry];
+        m_profile.axis[oc::OrbiFrame::Y].kind = oc::AxisOutput::MouseX;
+        m_profile.axis[oc::OrbiFrame::Rx] = {};
+        m_profile.axis[oc::OrbiFrame::Ry] = {};
+    }
     for(int i=0;i<2;++i)m_profile.buttons[i*3]=buttonAction(m_assign[profile][i],m_shortcuts[profile][i]);
     m_mapping.setProfile(&m_profile);
 
@@ -2065,6 +2121,7 @@ void MainWindow::applyAppProfile(const AppProfile& app){
 
     for(int index=0;index<oc::OrbiFrame::kAxisCount;++index)
         m_profile.axis[index]=app.profile.axis[index];
+    apply2DAxisPreference(app);
 
     if (m_activeProfile == bambuProfile && app.id == "bambu-studio") {
         for (int index = 0; index < oc::OrbiFrame::kAxisCount; ++index) {
@@ -2094,6 +2151,31 @@ void MainWindow::applyAppProfile(const AppProfile& app){
     m_currentApp=app.id;
     logAppLine(QStringLiteral("profile -> %1").arg(app.id));
     qInfo()<<"app profile ->"<<app.id;
+}
+
+bool MainWindow::useRotationAxesFor2D() const
+{
+    return QSettings().value("view/useRotationAxesFor2D", true).toBool();
+}
+
+void MainWindow::apply2DAxisPreference(const AppProfile& app)
+{
+    const bool is2D = app.id == "kicad-2d" || app.id == "photoshop" || app.id == "premiere";
+    if (!is2D)
+        return;
+    const auto x = m_profile.axis[0];
+    const auto y = m_profile.axis[1];
+    if (useRotationAxesFor2D()) {
+        m_profile.axis[3] = x;
+        m_profile.axis[4] = y;
+        m_profile.axis[0] = {};
+        m_profile.axis[1] = {};
+    } else {
+        m_profile.axis[0] = m_profile.axis[3];
+        m_profile.axis[1] = m_profile.axis[4];
+        m_profile.axis[3] = {};
+        m_profile.axis[4] = {};
+    }
 }
 
 QWidget* MainWindow::buildAxisReset(){
